@@ -354,7 +354,16 @@ export type TransferToNumberToolConfig = {
   transfers: NumberTransferRule[]
 }
 
+// Tempos de silêncio e mensagens de encerramento; campo ausente = padrão da plataforma.
+export type ConversationFlowConfig = {
+  turn_timeout_secs?: number
+  silence_end_call_timeout_secs?: number
+  max_duration_message?: string
+  voicemail_message?: string
+}
+
 export type SystemToolsConfig = {
+  conversation_flow?: ConversationFlowConfig
   transfer_to_number?: TransferToNumberToolConfig
   post_call?: PostCallConfig
   transfer_to_agent?: TransferToAgentToolConfig

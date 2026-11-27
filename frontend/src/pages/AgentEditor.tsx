@@ -12,6 +12,7 @@ import ElevenToolDrawer, { type ToolCategory } from '../components/ElevenToolDra
 import AgentVersioningPanel from '../components/AgentVersioningPanel'
 import PostCallPanel from '../components/PostCallPanel'
 import BrandLogo from '../components/BrandLogo'
+import ConversationFlowPanel from '../components/ConversationFlowPanel'
 import { AnimatePresence, motion } from 'motion/react'
 import { haptic, springTabPill, transitionPage } from '../components/motion'
 import {
@@ -2072,6 +2073,20 @@ export default function AgentEditor() {
           {/* SEÇÃO: CONFIGURAÇÕES AVANÇADAS & TWILIO PERSONALIZATION WEBHOOK */}
           {currentTab === 'configuracoes' && (
             <div className="max-w-4xl mx-auto px-6 sm:px-10 py-8 space-y-6">
+              <ConversationFlowPanel
+                value={form.system_tools_config?.conversation_flow}
+                onChange={(flow) =>
+                  updateFormField({
+                    system_tools_config: { ...(form.system_tools_config || {}), conversation_flow: flow },
+                  })
+                }
+              />
+              <div className="flex justify-end -mt-2">
+                <Button size="sm" type="button" disabled={saving} onClick={() => saveDraft()}>
+                  {saving ? 'Salvando…' : 'Salvar fluxo da conversa'}
+                </Button>
+              </div>
+
               <div>
                 <h2 className="text-xl font-bold text-zinc-900">
                   Configurações & Personalização Twilio (Initiation Webhook)

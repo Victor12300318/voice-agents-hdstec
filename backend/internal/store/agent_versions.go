@@ -80,7 +80,21 @@ type TransferToNumberToolConfig struct {
 	Transfers   []NumberTransferRule `json:"transfers"`
 }
 
+// ConversationFlowConfig ajusta o comportamento da conversa em silêncio e nos encerramentos.
+// Zero / vazio em qualquer campo mantém o comportamento padrão da plataforma.
+type ConversationFlowConfig struct {
+	// Segundos de silêncio do Caller (após a fala do Agent) até o Agent perguntar se ele continua na linha.
+	TurnTimeoutSecs int `json:"turn_timeout_secs,omitempty"`
+	// Segundos totais de silêncio até a chamada ser encerrada.
+	SilenceEndCallTimeoutSecs int `json:"silence_end_call_timeout_secs,omitempty"`
+	// Frase dita quando a duração máxima é atingida, antes de encerrar.
+	MaxDurationMessage string `json:"max_duration_message,omitempty"`
+	// Recado deixado quando a chamada cai em caixa postal; vazio = desligar na hora.
+	VoicemailMessage string `json:"voicemail_message,omitempty"`
+}
+
 type SystemToolsConfig struct {
+	ConversationFlow *ConversationFlowConfig     `json:"conversation_flow,omitempty"`
 	TransferToNumber *TransferToNumberToolConfig `json:"transfer_to_number,omitempty"`
 	PostCall         *PostCallConfig             `json:"post_call,omitempty"`
 	TransferToAgent  *TransferToAgentToolConfig  `json:"transfer_to_agent,omitempty"`

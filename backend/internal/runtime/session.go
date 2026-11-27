@@ -695,6 +695,8 @@ func (rt *Runtime) RunSessionWithOptions(
 	finalStatus := "completed"
 	finalReason := "caller_hangup"
 	pendingHangupAfterTurn := false
+	pendingHangupReason := "agent_ended"
+	var voicemailHandled atomic.Bool
 	var pendingTransfer *TransferRequest
 	pendingTransferWaited := false
 	var callEnding atomic.Bool
@@ -861,6 +863,28 @@ func (rt *Runtime) RunSessionWithOptions(
 			payload["error"] = errMsg
 		}
 		recordEventAsync("tool_result", payload)
+	}
+
+	// leaveVoicemailMessage: com recado configurado, o Agent o deixa na caixa postal e desliga em
+	// seguida; devolve false quando não há recado (a chamada é encerrada na hora, como antes).
+	leaveVoicemailMessage := func() bool {
+		flow := cfg.SystemToolsConfig.ConversationFlow
+		if flow == nil || strings.TrimSpace(flow.VoicemailMessage) == "" || callEnding.Load() {
+			return false
+		}
+		msg := variables.Render(strings.TrimSpace(flow.VoicemailMessage), allVars)
+		// A gravação da caixa postal continua "falando": não pode interromper o recado.
+		ignoringCallerAudio.Store(true)
+		pendingHangupAfterTurn = true
+		pendingHangupReason = "voicemail_detected"
+		recordEventAsync("voicemail_message", map[string]any{"text": msg})
+		if s := getProvSess(); s != nil {
+			_ = s.SendText(fmt.Sprintf("SISTEMA: A ligação caiu em uma caixa postal. Diga agora APENAS e EXATAMENTE o recado a seguir e encerre em silêncio:\n%q", msg))
+		}
+		time.AfterFunc(25*time.Second, func() {
+			terminate("completed", "voicemail_detected")
+		})
+		return true
 	}
 
 	// --- Comportamentos por Tool (tool_behavior.go) ---
@@ -1109,19 +1133,25 @@ func (rt *Runtime) RunSessionWithOptions(
 						// Checagem instantânea de Caixa Postal nas primeiras falas do Caller
 						gCfg := resolveGuardianConfig()
 						if gCfg.Enabled && gCfg.CheckVoicemail && turnsSnapshot <= 3 {
-							if hit, reason := guardian.FastVoicemailHeuristic(callerSnapshot); hit {
-								callEnding.Store(true)
-								_ = tr.SendMessage(sessionCtx, serverMessage{Type: "interrupted"})
-								alertPayload := map[string]any{
+							if hit, reason := guardian.FastVoicemailHeuristic(callerSnapshot); hit && voicemailHandled.CompareAndSwap(false, true) {
+								leaving := leaveVoicemailMessage()
+								action := "hangup"
+								if leaving {
+									action = "leave_message"
+								}
+								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
 									"kind":         "voicemail",
-									"action":       "hangup",
+									"action":       action,
 									"is_voicemail": 0.99,
 									"reason":       reason,
 									"model":        "jev-fast-voicemail",
+								})
+								if !leaving {
+									callEnding.Store(true)
+									_ = tr.SendMessage(sessionCtx, serverMessage{Type: "interrupted"})
+									terminate("completed", "voicemail_detected")
+									return
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", alertPayload)
-								terminate("completed", "voicemail_detected")
-								return
 							}
 						}
 					}
@@ -1270,7 +1300,7 @@ func (rt *Runtime) RunSessionWithOptions(
 						}
 						callEnding.Store(true)
 						time.Sleep(waitDur)
-						terminate("completed", "agent_ended")
+						terminate("completed", pendingHangupReason)
 						return
 					}
 					// Se o agente anunciou a frase final de transferência mas esqueceu de emitir a tool call no mesmo turno,
@@ -1309,21 +1339,24 @@ func (rt *Runtime) RunSessionWithOptions(
 						silenceTimer.Stop()
 					}
 					// Agenda timer de vigilância caso o cliente fique totalmente mudo após o término do áudio do agente
-					if gCfg.Enabled && gCfg.CheckTalkingToSelf && !callEnding.Load() {
+					agentAskedToWait := strings.Contains(spokenInTurn, "verificar") ||
+						strings.Contains(spokenInTurn, "consultar") ||
+						strings.Contains(spokenInTurn, "um instante") ||
+						strings.Contains(spokenInTurn, "um momento") ||
+						strings.Contains(spokenInTurn, "já te retorno") ||
+						strings.Contains(spokenInTurn, "aguarde")
+					silence := planSilence(cfg.SystemToolsConfig.ConversationFlow, gCfg.Enabled && gCfg.CheckTalkingToSelf, agentAskedToWait)
+					if silence.Watch && !callEnding.Load() && !pendingHangupAfterTurn {
 						playbackMu.Lock()
 						remPlay := time.Until(agentPlaybackEndsAt)
 						playbackMu.Unlock()
 						if remPlay < 0 {
 							remPlay = 0
 						}
-						silenceWait := remPlay + 13*time.Second
-						if strings.Contains(spokenInTurn, "verificar") ||
-							strings.Contains(spokenInTurn, "consultar") ||
-							strings.Contains(spokenInTurn, "um instante") ||
-							strings.Contains(spokenInTurn, "um momento") ||
-							strings.Contains(spokenInTurn, "já te retorno") ||
-							strings.Contains(spokenInTurn, "aguarde") {
-							silenceWait = remPlay + 28*time.Second
+						silenceWait := remPlay + silence.PromptWait
+						if muteWarnings > 0 {
+							// O Agent já perguntou se o Caller continua na linha: agora vale o prazo de encerramento.
+							silenceWait = remPlay + silence.EndWait
 						}
 						// O Caller pediu um momento (skip_turn) e ainda não voltou a falar: dá bem mais
 						// tempo antes de perguntar se ele continua na linha.
@@ -1349,7 +1382,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									"model":           gCfg.Model,
 								}
 								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", alertPayload)
-								_ = getProvSess().SendText("SISTEMA [GUARDIÃO JEV]: O cliente está mudo na linha há mais de 12 segundos. Pergunte de forma curta e natural: 'Alô, você ainda está me ouvindo?' e aguarde a resposta.")
+								_ = getProvSess().SendText("SISTEMA: O cliente está em silêncio na linha. Pergunte de forma curta e natural: 'Alô, você ainda está me ouvindo?' e aguarde a resposta.")
 							} else {
 								alertPayload := map[string]any{
 									"kind":            "talking_to_self",
@@ -1360,8 +1393,9 @@ func (rt *Runtime) RunSessionWithOptions(
 								}
 								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", alertPayload)
 								pendingHangupAfterTurn = true
-								_ = getProvSess().SendText("SISTEMA [GUARDIÃO JEV]: O cliente continua mudo na linha. Diga apenas uma despedida curta ('Como não estou conseguindo te ouvir, vou encerrar nossa ligação. Até logo!') e encerre em silêncio.")
-								time.AfterFunc(6*time.Second, func() {
+								pendingHangupReason = "caller_silent"
+								_ = getProvSess().SendText("SISTEMA: O cliente continua em silêncio na linha. Diga apenas uma despedida curta ('Como não estou conseguindo te ouvir, vou encerrar nossa ligação. Até logo!') e encerre em silêncio.")
+								time.AfterFunc(8*time.Second, func() {
 									terminate("completed", "caller_silent")
 								})
 							}
@@ -1408,16 +1442,26 @@ func (rt *Runtime) RunSessionWithOptions(
 							}
 							// 1. Caixa Postal detectada pelo Jev -> Encerrar na hora
 							if gc.CheckVoicemail && res.IsVoicemail >= gc.VoicemailThreshold {
-								callEnding.Store(true)
-								_ = tr.SendMessage(sessionCtx, serverMessage{Type: "interrupted"})
+								if !voicemailHandled.CompareAndSwap(false, true) {
+									return
+								}
+								leaving := leaveVoicemailMessage()
+								action := "hangup"
+								if leaving {
+									action = "leave_message"
+								}
 								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
 									"kind":         "voicemail",
-									"action":       "hangup",
+									"action":       action,
 									"is_voicemail": res.IsVoicemail,
 									"reason":       res.Reason,
 									"model":        res.Model,
 								})
-								terminate("completed", "voicemail_detected")
+								if !leaving {
+									callEnding.Store(true)
+									_ = tr.SendMessage(sessionCtx, serverMessage{Type: "interrupted"})
+									terminate("completed", "voicemail_detected")
+								}
 								return
 							}
 							// 2. Agente Alucinando -> Corrigir silenciosamente apenas em alucinações claras do agente (>= 0.88 e severidade >= 1.5),
@@ -2336,6 +2380,22 @@ func (rt *Runtime) RunSessionWithOptions(
 			return
 		case <-maxTimer.C:
 			rt.Log.Info("max_duration_reached", "conversation_id", conv.ID)
+			// Com mensagem configurada, o Agent avisa o Caller antes de a chamada cair.
+			if flow := cfg.SystemToolsConfig.ConversationFlow; flow != nil && strings.TrimSpace(flow.MaxDurationMessage) != "" && !callEnding.Load() {
+				msg := variables.Render(strings.TrimSpace(flow.MaxDurationMessage), allVars)
+				ignoringCallerAudio.Store(true)
+				pendingHangupAfterTurn = true
+				pendingHangupReason = "max_duration"
+				recordEventAsync("max_duration_message", map[string]any{"text": msg})
+				if s := getProvSess(); s != nil {
+					_ = s.SendText(fmt.Sprintf("SISTEMA: O tempo máximo desta ligação foi atingido. Diga agora APENAS e EXATAMENTE a frase a seguir e encerre em silêncio:\n%q", msg))
+				}
+				select {
+				case <-sessionCtx.Done():
+					return
+				case <-time.After(15 * time.Second):
+				}
+			}
 			terminate("completed", "max_duration")
 		}
 	}()

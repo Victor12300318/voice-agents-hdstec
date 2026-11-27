@@ -95,6 +95,35 @@ func ValidateDraft(u *store.AgentUpdate, reg *voice.Registry) []string {
 	}
 	errs = append(errs, validatePostCall(u.SystemToolsConfig.PostCall)...)
 	errs = append(errs, validateNumberTransfers(u.SystemToolsConfig.TransferToNumber)...)
+	errs = append(errs, validateConversationFlow(u.SystemToolsConfig.ConversationFlow)...)
+	return errs
+}
+
+// validateConversationFlow checa os tempos de silêncio e as mensagens de encerramento.
+func validateConversationFlow(f *store.ConversationFlowConfig) []string {
+	if f == nil {
+		return nil
+	}
+	var errs []string
+	add := func(s string, a ...any) { errs = append(errs, fmt.Sprintf(s, a...)) }
+
+	if f.TurnTimeoutSecs != 0 && (f.TurnTimeoutSecs < 3 || f.TurnTimeoutSecs > 120) {
+		add("Fluxo da conversa: o tempo de silêncio até perguntar deve ficar entre 3 e 120 segundos")
+	}
+	if f.SilenceEndCallTimeoutSecs != 0 && (f.SilenceEndCallTimeoutSecs < 10 || f.SilenceEndCallTimeoutSecs > 600) {
+		add("Fluxo da conversa: o tempo de silêncio até encerrar deve ficar entre 10 e 600 segundos")
+	}
+	if f.TurnTimeoutSecs > 0 && f.SilenceEndCallTimeoutSecs > 0 && f.SilenceEndCallTimeoutSecs <= f.TurnTimeoutSecs {
+		add("Fluxo da conversa: o tempo até encerrar precisa ser maior que o tempo até perguntar")
+	}
+	f.MaxDurationMessage = strings.TrimSpace(f.MaxDurationMessage)
+	f.VoicemailMessage = strings.TrimSpace(f.VoicemailMessage)
+	if utf8.RuneCountInString(f.MaxDurationMessage) > 500 {
+		add("Fluxo da conversa: mensagem de duração máxima com até 500 caracteres")
+	}
+	if utf8.RuneCountInString(f.VoicemailMessage) > 1000 {
+		add("Fluxo da conversa: recado de caixa postal com até 1.000 caracteres")
+	}
 	return errs
 }
 
