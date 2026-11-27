@@ -104,6 +104,7 @@ const FALLBACK_CATALOGS: ProviderCatalog[] = [
     label: 'OpenAI Realtime & GPT-Live',
     models: [
       { id: 'gpt-live-1', label: 'GPT-Live 1', description: 'Modelo full-duplex de voz ultra-natural ($0.05/min)', default: true },
+      { id: 'gpt-live-1.1', label: 'GPT-Live 1.1', description: 'Versão mais recente do GPT-Live, mesmo preço ($0.05/min)' },
       { id: 'gpt-realtime-2.1', label: 'GPT Realtime 2.1', description: 'Última geração OpenAI Realtime de baixa latência' },
       { id: 'gpt-realtime-2.1-mini', label: 'GPT Realtime 2.1 Mini', description: 'Ultra-rápido e econômico de nova geração' },
       { id: 'gpt-realtime', label: 'GPT Realtime', description: 'Modelo estável de produção' },

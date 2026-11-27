@@ -24,6 +24,7 @@ const ProviderID = "openai_realtime"
 
 var models = []voice.Option{
 	{ID: "gpt-live-1", Label: "GPT-Live 1", Description: "Modelo full-duplex de voz ultra-natural da OpenAI ($0.05/min)", Default: true},
+	{ID: "gpt-live-1.1", Label: "GPT-Live 1.1", Description: "Versão mais recente do GPT-Live, mesmo preço ($0.05/min)"},
 	{ID: "gpt-realtime-2.1", Label: "GPT Realtime 2.1", Description: "Última geração OpenAI Realtime de baixa latência"},
 	{ID: "gpt-realtime-2.1-mini", Label: "GPT Realtime 2.1 Mini", Description: "Ultra-rápido e econômico de nova geração"},
 	{ID: "gpt-realtime", Label: "GPT Realtime", Description: "Modelo estável de produção"},
@@ -167,6 +168,17 @@ func resolveRealtimeVoice(v string) string {
 		return "cedar"
 	}
 	return "marin"
+}
+
+// resolveLiveModel devolve o modelo GPT-Live pedido; qualquer valor fora da família (ou vazio,
+// como na amostra de voz) cai no gpt-live-1.
+func resolveLiveModel(m string) string {
+	switch strings.ToLower(strings.TrimSpace(m)) {
+	case "gpt-live-1.1":
+		return "gpt-live-1.1"
+	default:
+		return "gpt-live-1"
+	}
 }
 
 func resolveLiveVoice(v string) string {
@@ -479,13 +491,21 @@ Regras de fala e condução (Português do Brasil):
 			desc := truncateUTF8Runes(strings.TrimSpace(t.Description), 180)
 			sb.WriteString(fmt.Sprintf("- Tool [%s]: %s\n", t.Name, desc))
 		}
+		// O guia de prompting da OpenAI usa redações diferentes por modelo: o GPT-Live 1 delega
+		// gerando <|SpawnThinking|>; o GPT-Live 1.1 espera "Delegate to the backend".
+		delegateWhen, doNotDelegateWhen := "Generate <|SpawnThinking|> when:", "Do not generate <|SpawnThinking|> when:"
+		if resolveLiveModel(cfg.Model) != "gpt-live-1" {
+			delegateWhen, doNotDelegateWhen = "Delegate to the backend when:", "Do not delegate when:"
+		}
+		sb.WriteString("\n" + delegateWhen)
 		sb.WriteString(`
-Generate <|SpawnThinking|> when:
 - The caller states what they need (such as second copy of a bill/boleto, financial info, registration check, or any listed Procedure) so the reasoner can guide the exact next step.
 - The reasoner asked for a detail (such as CPF, birth date, or holder/dependent confirmation) and the caller has finished providing it.
 - The caller corrects a number, changes their request, asks to transfer to a human/agent, or says goodbye / asks to end the call.
 
-Do not generate <|SpawnThinking|> when:
+`)
+		sb.WriteString(doNotDelegateWhen)
+		sb.WriteString(`
 - Delivering the initial greeting at the start of the call before the caller speaks.
 - The caller only said "só um momento / espera um instante" while looking for a document — simply say "Claro, fico aguardando" and wait quietly.
 - The caller is still mid-dictation of a CPF or number sequence.
@@ -588,7 +608,7 @@ func (p *Provider) connectLive(ctx context.Context, cfg voice.SessionConfig) (vo
 	}
 
 	sessionObj := map[string]any{
-		"model":        "gpt-live-1",
+		"model":        resolveLiveModel(cfg.Model),
 		"instructions": speakerPrompt,
 		"audio": map[string]any{
 			"format": map[string]any{
