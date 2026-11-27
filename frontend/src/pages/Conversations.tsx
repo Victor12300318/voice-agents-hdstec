@@ -20,7 +20,10 @@ const RESULT_BADGES: Record<string, { label: string; cls: string }> = {
   unknown: { label: 'Desconhecido', cls: 'bg-zinc-100 text-zinc-600' },
 }
 
-const relativeFormat = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'always' })
+const filterCls =
+  'h-8 pl-2.5 pr-7 rounded-[10px] border border-black/10 bg-white text-[13px] font-medium transition-colors duration-75 hover:bg-zinc-50 focus:outline-none focus:border-zinc-400 cursor-pointer max-w-48'
+
+const relativeFormat =new Intl.RelativeTimeFormat('pt-BR', { numeric: 'always' })
 
 // Conversas recentes aparecem como "há 3 minutos"; as mais antigas, com data e hora.
 function formatWhen(iso: string, now: number): string {
@@ -52,6 +55,9 @@ export default function Conversations() {
   const [conversations, setConversations] = useState<Conversation[] | null>(null)
   const [scope, setScope] = useState<Scope>('all')
   const [search, setSearch] = useState('')
+  const [agentFilter, setAgentFilter] = useState('')
+  const [resultFilter, setResultFilter] = useState('')
+  const [channelFilter, setChannelFilter] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
   const [now, setNow] = useState(() => Date.now())
   const sheetRef = useRef<HTMLDivElement | null>(null)
@@ -85,13 +91,30 @@ export default function Conversations() {
     return (conversations || []).filter((c) => {
       if (scope === 'production' && c.is_test) return false
       if (scope === 'test' && !c.is_test) return false
+      if (agentFilter && (c.agent_name || '') !== agentFilter) return false
+      if (resultFilter) {
+        const result = c.metadata?.analysis?.call_successful || 'none'
+        if (result !== resultFilter) return false
+      }
+      if (channelFilter) {
+        const isPhone = c.direction === 'inbound' || c.direction === 'outbound'
+        if ((channelFilter === 'phone') !== isPhone) return false
+      }
       if (!term) return true
       const title: string = c.metadata?.analysis?.call_summary_title || ''
       return [title, c.agent_name || '', c.from_number || '', c.id, c.model].some((v) =>
         v.toLowerCase().includes(term),
       )
     })
-  }, [conversations, scope, search])
+  }, [conversations, scope, search, agentFilter, resultFilter, channelFilter])
+
+  const agentNames = useMemo(
+    () =>
+      [...new Set((conversations || []).map((c) => c.agent_name || '').filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b, 'pt-BR'),
+      ),
+    [conversations],
+  )
 
   const openIndex = openId ? filtered.findIndex((c) => c.id === openId) : -1
   const close = () => navigate('/conversations')
@@ -167,6 +190,57 @@ export default function Conversations() {
               </button>
             )
           })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+            aria-label="Filtrar por agente"
+            className={`${filterCls} ${agentFilter ? 'text-zinc-950' : 'text-zinc-600'}`}
+          >
+            <option value="">Todos os agentes</option>
+            {agentNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={resultFilter}
+            onChange={(e) => setResultFilter(e.target.value)}
+            aria-label="Filtrar por resultado"
+            className={`${filterCls} ${resultFilter ? 'text-zinc-950' : 'text-zinc-600'}`}
+          >
+            <option value="">Todos os resultados</option>
+            <option value="success">Bem-sucedida</option>
+            <option value="failure">Malsucedida</option>
+            <option value="unknown">Desconhecido</option>
+            <option value="none">Sem análise</option>
+          </select>
+          <select
+            value={channelFilter}
+            onChange={(e) => setChannelFilter(e.target.value)}
+            aria-label="Filtrar por canal"
+            className={`${filterCls} ${channelFilter ? 'text-zinc-950' : 'text-zinc-600'}`}
+          >
+            <option value="">Todos os canais</option>
+            <option value="phone">Telefone</option>
+            <option value="web">Navegador</option>
+          </select>
+          {(agentFilter || resultFilter || channelFilter) && (
+            <button
+              type="button"
+              onClick={() => {
+                setAgentFilter('')
+                setResultFilter('')
+                setChannelFilter('')
+              }}
+              className="h-8 px-2 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition-colors duration-75 cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          )}
         </div>
       </div>
 

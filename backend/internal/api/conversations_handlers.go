@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"voiceagent/internal/auth"
+	"voiceagent/internal/runtime"
 	"voiceagent/internal/store"
 )
 
@@ -140,6 +143,51 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 		"events":          events,
 		"tool_executions": execs,
 	})
+}
+
+// POST /api/conversations/{id}/analysis/run — analisa de novo a conversa com os critérios e a
+// coleta de dados atuais do Agent (rascunho), e devolve o resultado gravado.
+func (s *Server) rerunConversationAnalysis(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	if s.Runtime == nil || !s.Runtime.PostCall.Configured() {
+		writeError(w, http.StatusServiceUnavailable, "a análise não está disponível: falta a chave do modelo de análise (GEMINI_API_KEY)")
+		return
+	}
+	orgID := auth.FromContext(r.Context()).OrganizationID
+	conv, _, err := s.Store.GetConversation(r.Context(), orgID, id)
+	if err != nil {
+		s.notFoundOr(w, r, err)
+		return
+	}
+	if conv.Status != "completed" && conv.Status != "failed" {
+		writeError(w, http.StatusConflict, "a conversa ainda está em andamento")
+		return
+	}
+
+	var pc store.PostCallConfig
+	if agent, aErr := s.Store.GetAgent(r.Context(), orgID, conv.AgentID); aErr == nil {
+		if cfg, cErr := s.Store.DraftConfig(r.Context(), orgID, agent); cErr == nil && cfg.SystemToolsConfig.PostCall != nil {
+			pc = *cfg.SystemToolsConfig.PostCall
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
+	defer cancel()
+	analysis, err := s.Runtime.RerunAnalysis(ctx, orgID, id, pc)
+	switch {
+	case errors.Is(err, runtime.ErrNoTranscript):
+		writeError(w, http.StatusUnprocessableEntity, "esta conversa não tem falas para analisar")
+		return
+	case err != nil:
+		s.Log.Warn("rerun_analysis_failed", "conversation_id", id, "error", err)
+		writeError(w, http.StatusBadGateway, "o modelo de análise não respondeu; tente de novo em instantes")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"analysis": analysis})
 }
 
 func (s *Server) getConversationAudio(w http.ResponseWriter, r *http.Request) {

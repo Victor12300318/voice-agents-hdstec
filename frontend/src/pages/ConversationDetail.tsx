@@ -13,6 +13,7 @@ import {
   Pause,
   Phone,
   Play,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   ShieldAlert,
@@ -446,10 +447,50 @@ export default function ConversationDetailView({ id, onClose, position, onPrev, 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [copiedAll, setCopiedAll] = useState(false)
   const [copiedBubbleId, setCopiedBubbleId] = useState<string | null>(null)
+  const [rerunning, setRerunning] = useState(false)
+  const [rerunError, setRerunError] = useState('')
+
+  // Reanalisa a conversa com a configuração atual do agente e troca o resultado na tela.
+  const rerunAnalysis = async () => {
+    setRerunning(true)
+    setRerunError('')
+    try {
+      const res = await api<{ analysis: PostCallAnalysis }>(`/api/conversations/${id}/analysis/run`, {
+        method: 'POST',
+      })
+      setDetail((prev) =>
+        prev && prev.conversation.id === id
+          ? {
+              ...prev,
+              conversation: {
+                ...prev.conversation,
+                metadata: { ...(prev.conversation.metadata || {}), analysis: res.analysis },
+              },
+            }
+          : prev,
+      )
+    } catch (e: any) {
+      setRerunError(e?.message || 'erro inesperado')
+    } finally {
+      setRerunning(false)
+    }
+  }
+  const rerunButton = (label: string) => (
+    <button
+      type="button"
+      onClick={rerunAnalysis}
+      disabled={rerunning}
+      className="inline-flex items-center gap-1.5 h-6 px-2 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-950 hover:bg-zinc-50 transition-colors duration-75 cursor-pointer disabled:opacity-60 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+    >
+      <RefreshCw className={`w-3 h-3 ${rerunning ? 'animate-spin' : ''}`} />
+      {rerunning ? 'Analisando…' : label}
+    </button>
+  )
 
   useEffect(() => {
     let cancelled = false
     setErrorMsg('')
+    setRerunError('')
     setActiveMessageId(null)
     api<ConversationDetail>(`/api/conversations/${id}`)
       .then((d) => {
@@ -1109,17 +1150,23 @@ export default function ConversationDetailView({ id, onClose, position, onPrev, 
 
             {panelTab === 'analise' && (
               <>
+                {rerunError && (
+                  <p role="alert" className="mt-4 px-3 py-2.5 rounded-xl bg-red-50 text-[13px] text-red-700">
+                    Não foi possível analisar: {rerunError}
+                  </p>
+                )}
                 {!analysis ? (
-                  <PanelSection title="Resultados">
+                  <PanelSection title="Resultados" action={rerunButton('Analisar agora')}>
                     <p className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-zinc-100 text-[13px] text-zinc-700 leading-relaxed">
                       <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                      Esta conversa não foi analisada. Configure critérios de avaliação e coleta de
-                      dados na aba Análise do agente; a análise roda ao fim de cada nova conversa.
+                      Esta conversa ainda não foi analisada. Use "Analisar agora" para aplicar os
+                      critérios e a coleta de dados atuais do agente; novas conversas são analisadas
+                      sozinhas ao terminar.
                     </p>
                   </PanelSection>
                 ) : (
                   <>
-                    <PanelSection title="Metadados">
+                    <PanelSection title="Metadados" action={rerunButton('Reexecutar análise')}>
                       <dl>
                         <MetaRow label="Resultado da chamada">
                           <ResultBadge result={analysis.call_successful} />

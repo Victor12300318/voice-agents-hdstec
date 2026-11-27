@@ -96,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/conversations", protected(s.listConversations))
 	mux.Handle("GET /api/conversations/{id}", protected(s.getConversation))
 	mux.Handle("GET /api/conversations/{id}/audio", protected(s.getConversationAudio))
+	mux.Handle("POST /api/conversations/{id}/analysis/run", protected(s.rerunConversationAnalysis))
 
 	// Gerenciamento de Números de Telefone (DIDs da Organization)
 	mux.Handle("GET /api/phone-numbers", protected(s.listPhoneNumbers))
