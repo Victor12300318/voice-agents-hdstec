@@ -4,8 +4,8 @@
    Design tokens (Apple-style) — Tailwind v4 @theme
    ============================================================ */
 @theme {
-  /* Fonts — system/SF first; already optically tuned & legible */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+  /* Fonts — Inter (embutida via @fontsource), com as fontes do sistema como reserva */
+  --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
     system-ui, Roboto, Helvetica, Arial, sans-serif;
   --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     "Liberation Mono", monospace;

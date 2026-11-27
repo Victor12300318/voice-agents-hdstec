@@ -1268,7 +1268,7 @@ export default function AgentEditor() {
             <button
               type="button"
               onClick={startLiveTest}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs font-medium text-zinc-800 shadow-2xs transition-colors"
+              className="inline-flex md:whitespace-nowrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs font-medium text-zinc-800 shadow-2xs transition-colors"
             >
               Pré-visualização
             </button>
@@ -1276,7 +1276,7 @@ export default function AgentEditor() {
             <button
               type="button"
               onClick={() => navigate(`/agents/${id}/test`)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs font-medium text-zinc-800 shadow-2xs transition-colors"
+              className="hidden lg:inline-flex whitespace-nowrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs font-medium text-zinc-800 shadow-2xs transition-colors"
             >
               <Send className="w-3.5 h-3.5 text-sky-500 fill-sky-500" />
               Construa com o Architect
@@ -1891,7 +1891,7 @@ export default function AgentEditor() {
 
           {/* SEÇÃO: PROCEDIMENTOS (Workspace Estilo Notion) */}
           {currentTab === 'skills' && (
-            <div className="p-4 sm:p-6">
+            <div className="">
               <NotionProcedureWorkspace
                 agents={[detail]}
                 selectedAgentId={detail.id}

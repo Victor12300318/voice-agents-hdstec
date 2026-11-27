@@ -23,7 +23,7 @@ export default function Toggle({ checked, onChange, disabled, label }: TogglePro
         onChange(!checked)
       }}
       className={`relative inline-flex h-6 w-10 flex-shrink-0 items-center rounded-full px-0.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20 disabled:opacity-45 ${
-        checked ? 'bg-emerald-500' : 'bg-zinc-300'
+        checked ? 'bg-zinc-950' : 'bg-zinc-300'
       }`}
     >
       <motion.span

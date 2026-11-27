@@ -35,6 +35,7 @@ import {
   type KnowledgeBase,
   type Agent,
 } from '../api'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import Toggle from './Toggle'
 import ProcedureEditorModal from './ProcedureEditorModal'
 
@@ -88,7 +89,9 @@ export default function NotionProcedureWorkspace({
   onDeleteProcedure,
   onOpenImportSOP,
 }: NotionProcedureWorkspaceProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  // Em telas estreitas a lista começa recolhida e abre por cima do editor.
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768)
+  const reduceMotion = useReducedMotion()
   const [searchQuery, setSearchQuery] = useState('')
   const [sortAsc, setSortAsc] = useState(true)
   const [activeProcId, setActiveProcId] = useState<string | null>(null)
@@ -348,7 +351,7 @@ export default function NotionProcedureWorkspace({
       // Negrito **...**
       if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
         return (
-          <strong key={idx} className="font-semibold text-zinc-900">
+          <strong key={idx} className="font-semibold text-zinc-950">
             {part.slice(2, -2)}
           </strong>
         )
@@ -356,7 +359,7 @@ export default function NotionProcedureWorkspace({
       // Itálico *...*
       if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
         return (
-          <em key={idx} className="italic text-zinc-700">
+          <em key={idx} className="italic">
             {part.slice(1, -1)}
           </em>
         )
@@ -380,7 +383,7 @@ export default function NotionProcedureWorkspace({
           return (
             <span
               key={idx}
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium bg-zinc-100 text-zinc-800 border border-zinc-200/90 shadow-2xs align-baseline select-none"
+              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium bg-white text-zinc-950 border border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] align-baseline select-none"
             >
               <Settings className="w-3 h-3 text-zinc-600" />
               {label}
@@ -399,7 +402,7 @@ export default function NotionProcedureWorkspace({
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium border shadow-2xs align-baseline cursor-pointer ${
                 found
-                  ? 'bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800 border-zinc-200/90'
+                  ? 'bg-white hover:bg-zinc-50 text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors duration-75'
                   : 'bg-red-50 text-red-700 border-red-200'
               }`}
             >
@@ -416,7 +419,7 @@ export default function NotionProcedureWorkspace({
               key={idx}
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium border shadow-2xs align-baseline select-none ${
                 found
-                  ? 'bg-zinc-100 text-zinc-800 border-zinc-200/90'
+                  ? 'bg-white text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
                   : 'bg-red-50 text-red-700 border-red-200'
               }`}
             >
@@ -433,7 +436,7 @@ export default function NotionProcedureWorkspace({
               key={idx}
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium border shadow-2xs align-baseline select-none ${
                 found
-                  ? 'bg-zinc-100 text-zinc-800 border-zinc-200/90'
+                  ? 'bg-white text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
                   : 'bg-red-50 text-red-700 border-red-200'
               }`}
             >
@@ -449,27 +452,36 @@ export default function NotionProcedureWorkspace({
   }
 
   return (
-    <div className="bg-white border border-zinc-200/90 rounded-2xl shadow-xs overflow-hidden flex min-h-[720px] relative">
+    <div className="bg-white flex h-[calc(100dvh-3.25rem)] relative overflow-hidden">
       {/* COLUNA ESQUERDA: Lista de Procedimentos (Idêntica à Imagem 1) */}
+      <AnimatePresence initial={false}>
       {sidebarOpen && (
-        <aside className="w-64 sm:w-72 border-r border-zinc-200/80 bg-zinc-50/40 flex flex-col flex-shrink-0">
+        <motion.aside
+          key="procedures-list"
+          initial={{ width: 0, opacity: 0 }}
+          animate={{ width: 240, opacity: 1 }}
+          exit={{ width: 0, opacity: 0 }}
+          transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.4, 0, 0.2, 1] }}
+          className="border-r border-black/[0.075] bg-white flex-shrink-0 overflow-hidden max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-xl"
+        >
+          <div className="w-60 h-full flex flex-col">
           {/* Topo da Sidebar */}
-          <div className="px-4 py-3.5 border-b border-zinc-200/70 flex items-center justify-between">
-            <span className="font-semibold text-xs text-zinc-900 tracking-tight">Procedimentos</span>
+          <div className="px-4 h-12 border-b border-black/[0.075] flex items-center justify-between flex-shrink-0">
+            <span className="font-medium text-sm text-zinc-950">Procedimentos</span>
             <div className="flex items-center gap-1 relative">
               <button
                 type="button"
                 onClick={() => setSortAsc(!sortAsc)}
                 title="Ordenar A-Z / Z-A"
-                className="p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 rounded-lg transition-colors"
+                className="p-1.5 text-zinc-800 hover:text-zinc-950 hover:bg-zinc-100 rounded-lg transition-colors duration-75"
               >
-                <ArrowUpDown className="w-3.5 h-3.5" />
+                <ArrowUpDown className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setShowNewMenu(!showNewMenu)}
                 title="Criar Procedimento"
-                className="p-1.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 rounded-lg transition-colors"
+                className="p-1.5 text-zinc-800 hover:text-zinc-950 hover:bg-zinc-100 rounded-lg transition-colors duration-75"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -531,21 +543,21 @@ export default function NotionProcedureWorkspace({
           )}
 
           {/* Campo Buscar procedimentos */}
-          <div className="p-3">
+          <div className="p-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Buscar procedimentos"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-white border border-zinc-200/90 rounded-lg text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+                className="w-full h-8 pl-9 pr-3 bg-white border border-black/10 rounded-[10px] text-sm text-zinc-950 placeholder-zinc-500 transition-colors duration-75 focus:outline-none focus:border-zinc-400"
               />
             </div>
           </div>
 
           {/* Lista de Procedimentos */}
-          <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-0.5">
+          <div className="flex-1 overflow-y-auto px-2 pb-4 space-y-0.5 overscroll-contain">
             {agentProcedures.length === 0 ? (
               <div className="px-3 py-8 text-center text-xs text-zinc-400 space-y-2">
                 <p>Nenhum procedimento criado.</p>
@@ -564,17 +576,18 @@ export default function NotionProcedureWorkspace({
                 return (
                   <div
                     key={proc.id}
-                    onClick={() => selectProcedure(proc)}
-                    className={`group flex items-center justify-between px-2.5 py-2 rounded-lg text-xs cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-zinc-200/75 text-zinc-950 font-semibold'
-                        : 'text-zinc-700 hover:bg-zinc-100'
+                    onClick={() => {
+                      selectProcedure(proc)
+                      if (window.innerWidth < 768) setSidebarOpen(false)
+                    }}
+                    className={`group flex items-center justify-between px-2.5 h-8 rounded-lg text-sm font-medium text-zinc-950 cursor-pointer transition-colors duration-75 ${
+                      isSelected ? 'bg-zinc-100' : 'hover:bg-zinc-100/70'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       {/* Ícone de fluxo sinuoso igual à sidebar da ElevenLabs */}
                       <svg
-                        className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0"
+                        className="w-4 h-4 text-zinc-700 flex-shrink-0"
                         viewBox="0 0 16 16"
                         fill="none"
                         stroke="currentColor"
@@ -613,19 +626,21 @@ export default function NotionProcedureWorkspace({
               })
             )}
           </div>
-        </aside>
+          </div>
+        </motion.aside>
       )}
+      </AnimatePresence>
 
       {/* COLUNA DIREITA: Editor Estilo Notion da ElevenLabs (Imagem 1) */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
         {/* Barra Superior de Ferramentas (Toggle Sidebar, Undo, Redo, Copy, Docs, Salvar) */}
-        <div className="px-4 py-2.5 border-b border-zinc-200/80 flex items-center justify-between">
-          <div className="flex items-center gap-1 text-zinc-500">
+        <div className="px-3 h-12 border-b border-black/[0.075] flex items-center justify-between flex-shrink-0">
+          <div className="flex items-center gap-1 text-zinc-800">
             <button
               type="button"
               onClick={() => setSidebarOpen(!sidebarOpen)}
               title="Alternar barra lateral"
-              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-900 rounded-lg transition-colors"
+              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-950 rounded-lg transition-colors duration-75"
             >
               <PanelLeft className="w-4 h-4" />
             </button>
@@ -634,7 +649,7 @@ export default function NotionProcedureWorkspace({
               onClick={handleUndo}
               disabled={historyIdx <= 0}
               title="Desfazer (Undo)"
-              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 rounded-lg transition-colors"
+              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-30 rounded-lg transition-colors duration-75"
             >
               <Undo2 className="w-4 h-4" />
             </button>
@@ -643,7 +658,7 @@ export default function NotionProcedureWorkspace({
               onClick={handleRedo}
               disabled={historyIdx >= history.length - 1}
               title="Refazer (Redo)"
-              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 rounded-lg transition-colors"
+              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-30 rounded-lg transition-colors duration-75"
             >
               <Redo2 className="w-4 h-4" />
             </button>
@@ -652,7 +667,7 @@ export default function NotionProcedureWorkspace({
                 type="button"
                 onClick={() => navigator.clipboard.writeText(content)}
                 title="Copiar conteúdo do procedimento"
-                className="p-1.5 hover:bg-zinc-100 hover:text-zinc-900 rounded-lg transition-colors"
+                className="p-1.5 hover:bg-zinc-100 hover:text-zinc-950 rounded-lg transition-colors duration-75"
               >
                 <Copy className="w-4 h-4" />
               </button>
@@ -662,7 +677,7 @@ export default function NotionProcedureWorkspace({
               target="_blank"
               rel="noreferrer"
               title="Documentação de Procedures"
-              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-900 rounded-lg transition-colors"
+              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-950 rounded-lg transition-colors duration-75"
             >
               <BookOpen className="w-4 h-4" />
             </a>
@@ -689,10 +704,10 @@ export default function NotionProcedureWorkspace({
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`h-8 px-3 rounded-[10px] text-[13px] font-medium transition-colors duration-75 ${
                   dirty
-                    ? 'bg-zinc-900 text-white hover:bg-zinc-800 shadow-xs'
-                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                    ? 'bg-zinc-950 text-white hover:bg-zinc-800'
+                    : 'bg-white text-zinc-500 border border-black/10'
                 }`}
               >
                 {saving ? 'Salvando…' : dirty ? 'Salvar alterações' : 'Salvo'}
@@ -703,11 +718,11 @@ export default function NotionProcedureWorkspace({
 
         {/* Corpo do Documento */}
         {!activeProc ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-zinc-400 text-sm">
+          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-zinc-500 text-[15px]">
             Selecione um procedimento na barra lateral ou clique em <strong>+</strong> para criar um novo.
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-8 sm:px-16 py-10 max-w-4xl mx-auto w-full space-y-8">
+          <div className="flex-1 overflow-y-auto overscroll-contain py-10 space-y-7 px-[max(1.25rem,calc((100%-700px)/2))]">
             {/* Título Principal Editável Inline (Igual à Imagem 1) */}
             <div className="flex items-center gap-2">
               <input
@@ -718,23 +733,23 @@ export default function NotionProcedureWorkspace({
                   setDirty(true)
                 }}
                 placeholder="Nome do Procedimento..."
-                className="w-full text-2xl font-bold tracking-tight text-zinc-900 bg-transparent border-0 focus:outline-none focus:ring-0"
+                className="w-full text-2xl leading-[30px] font-semibold tracking-[-0.2px] text-zinc-950 placeholder-zinc-400 bg-transparent border-0 focus:outline-none focus:ring-0"
               />
             </div>
 
             {/* Tabela de Propriedades Estilo Notion (Diretrizes, Usado por, Usa, Acionar) */}
-            <div className="space-y-3.5 text-xs">
+            <div className="space-y-2 text-sm">
               {/* Linha 1: Diretrizes (Guardrails) */}
               <div className="grid grid-cols-12 items-start gap-4">
-                <div className="col-span-4 sm:col-span-3 flex items-center gap-2 text-zinc-500 py-1">
-                  <Shield className="w-3.5 h-3.5 text-zinc-400" />
-                  <span className="underline decoration-dotted underline-offset-4">Diretrizes</span>
+                <div className="col-span-5 sm:col-span-4 flex items-center gap-2.5 h-8 font-medium text-black/[0.53]">
+                  <Shield className="w-4 h-4 text-black/[0.45]" />
+                  <span className="underline decoration-dotted decoration-black/30 underline-offset-4">Diretrizes</span>
                 </div>
-                <div className="col-span-8 sm:col-span-9 flex flex-wrap items-center gap-1.5 py-0.5">
+                <div className="col-span-7 sm:col-span-8 flex flex-wrap items-center gap-1.5 min-h-8">
                   {guardrails.map((g, i) => (
                     <span
                       key={i}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-800 border border-zinc-200 text-xs"
+                      className="inline-flex items-center gap-1.5 min-h-6 px-2.5 py-0.5 rounded-xl bg-white text-zinc-950 border border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] text-xs font-medium"
                     >
                       {g}
                       <button
@@ -775,9 +790,9 @@ export default function NotionProcedureWorkspace({
                     <button
                       type="button"
                       onClick={() => setAddingGuardrail(true)}
-                      className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-900 py-0.5 px-1.5 rounded hover:bg-zinc-100 transition-colors"
+                      className="inline-flex items-center gap-1.5 h-7 px-2 -ml-2 rounded-lg font-medium text-black/[0.53] hover:text-zinc-950 hover:bg-zinc-100 transition-colors duration-75 cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" /> Adicionar
+                      <Plus className="w-4 h-4" /> Adicionar
                     </button>
                   )}
                 </div>
@@ -785,20 +800,20 @@ export default function NotionProcedureWorkspace({
 
               {/* Linha 2: Usado por */}
               <div className="grid grid-cols-12 items-center gap-4">
-                <div className="col-span-4 sm:col-span-3 flex items-center gap-2 text-zinc-500 py-1">
-                  <Link2 className="w-3.5 h-3.5 text-zinc-400" />
+                <div className="col-span-5 sm:col-span-4 flex items-center gap-2.5 h-8 font-medium text-black/[0.53]">
+                  <Link2 className="w-4 h-4 text-black/[0.45]" />
                   <span>Usado por</span>
                 </div>
-                <div className="col-span-8 sm:col-span-9 flex flex-wrap items-center gap-1.5">
+                <div className="col-span-7 sm:col-span-8 flex flex-wrap items-center gap-1.5 min-h-8">
                   {usedByProcedures.length === 0 ? (
-                    <span className="text-zinc-400">Nenhum</span>
+                    <span className="text-black/[0.4]">Nenhum</span>
                   ) : (
                     usedByProcedures.map((up) => (
                       <button
                         key={up.id}
                         type="button"
                         onClick={() => selectProcedure(up)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200/80 text-xs font-medium"
+                        className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full bg-white hover:bg-zinc-50 text-zinc-950 border border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] text-xs font-medium transition-colors duration-75 cursor-pointer"
                       >
                         <ClipboardList className="w-3 h-3 text-zinc-600" />
                         {up.name}
@@ -810,21 +825,21 @@ export default function NotionProcedureWorkspace({
 
               {/* Linha 3: Usa (Pílulas automáticas de recursos referenciados no conteúdo!) */}
               <div className="grid grid-cols-12 items-center gap-4">
-                <div className="col-span-4 sm:col-span-3 flex items-center gap-2 text-zinc-500 py-1">
-                  <Inbox className="w-3.5 h-3.5 text-zinc-400" />
+                <div className="col-span-5 sm:col-span-4 flex items-center gap-2.5 h-8 font-medium text-black/[0.53]">
+                  <Inbox className="w-4 h-4 text-black/[0.45]" />
                   <span>Usa</span>
                 </div>
-                <div className="col-span-8 sm:col-span-9 flex flex-wrap items-center gap-1.5">
+                <div className="col-span-7 sm:col-span-8 flex flex-wrap items-center gap-1.5 min-h-8">
                   {usedResources.length === 0 ? (
-                    <span className="text-zinc-400">Nenhum recurso referenciado</span>
+                    <span className="text-black/[0.4]">Nenhum recurso referenciado</span>
                   ) : (
                     <>
                       {(showAllUsed ? usedResources : usedResources.slice(0, 3)).map((res) => (
                         <span
                           key={res.key}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                          className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-medium border ${
                             res.valid
-                              ? 'bg-zinc-100 text-zinc-800 border-zinc-200/90'
+                              ? 'bg-white text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
                               : 'bg-red-50 text-red-700 border-red-200'
                           }`}
                         >
@@ -839,7 +854,7 @@ export default function NotionProcedureWorkspace({
                         <button
                           type="button"
                           onClick={() => setShowAllUsed(!showAllUsed)}
-                          className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 text-zinc-700 border border-zinc-200"
+                          className="inline-flex items-center h-6 px-2.5 rounded-full text-xs font-medium bg-white hover:bg-zinc-50 text-zinc-950 border border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors duration-75 cursor-pointer"
                         >
                           {showAllUsed ? 'Recolher' : `+${usedResources.length - 3}`}
                         </button>
@@ -852,11 +867,11 @@ export default function NotionProcedureWorkspace({
               {/* Linha 4: Acionar (Toggle Switch + Card Arredondado de Trigger igual à Imagem 1) */}
               <div className="space-y-2.5">
                 <div className="grid grid-cols-12 items-center gap-4">
-                  <div className="col-span-4 sm:col-span-3 flex items-center gap-2 text-zinc-500 py-1">
-                    <Zap className="w-3.5 h-3.5 text-zinc-400" />
-                    <span className="underline decoration-dotted underline-offset-4">Acionar</span>
+                  <div className="col-span-5 sm:col-span-4 flex items-center gap-2.5 h-8 font-medium text-black/[0.53]">
+                    <Zap className="w-4 h-4 text-black/[0.45]" />
+                    <span className="underline decoration-dotted decoration-black/30 underline-offset-4">Acionar</span>
                   </div>
-                  <div className="col-span-8 sm:col-span-9 flex items-center gap-3">
+                  <div className="col-span-7 sm:col-span-8 flex items-center gap-3 min-h-8">
                     <Toggle
                       checked={triggerEnabled}
                       onChange={(next) => {
@@ -866,7 +881,7 @@ export default function NotionProcedureWorkspace({
                       label="Habilitar acionamento por gatilho"
                     />
                     {!triggerEnabled && (
-                      <span className="text-[11px] text-zinc-400">
+                      <span className="text-[13px] text-black/[0.45]">
                         Desligado (Sub-procedimento acionado apenas por referência)
                       </span>
                     )}
@@ -874,16 +889,17 @@ export default function NotionProcedureWorkspace({
                 </div>
 
                 {triggerEnabled && (
-                  <div className="p-3.5 bg-white border border-zinc-200/90 rounded-xl shadow-2xs">
+                  <div className="px-4 py-3.5 bg-white border border-black/10 rounded-2xl transition-colors duration-75 focus-within:border-zinc-400">
                     <textarea
                       rows={2}
+                      style={{ resize: 'none' }}
                       value={triggerText}
                       onChange={(e) => {
                         setTriggerText(e.target.value)
                         setDirty(true)
                       }}
                       placeholder="Quando o cliente solicitar atendimento sobre..."
-                      className="w-full text-xs text-zinc-800 leading-relaxed bg-transparent border-0 focus:outline-none resize-none"
+                      className="block w-full text-[15px] leading-6 text-zinc-950 placeholder-zinc-400 bg-transparent border-0 focus:outline-none resize-none [field-sizing:content] min-h-12"
                     />
                   </div>
                 )}
@@ -891,9 +907,9 @@ export default function NotionProcedureWorkspace({
             </div>
 
             {/* Seção Conteúdo com Editor Rico e Comando '/' Multi-Nível */}
-            <div className="space-y-3 pt-2 relative">
+            <div className="space-y-2 pt-6 border-t border-black/[0.075] relative">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-zinc-400">Conteúdo</span>
+                <span className="text-sm font-medium text-black/[0.53]">Conteúdo</span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -904,14 +920,14 @@ export default function NotionProcedureWorkspace({
                       setSlashCursorPos(content.length)
                       setSlashOpen(!slashOpen)
                     }}
-                    className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200/70 px-2.5 py-1 rounded-lg transition-colors"
+                    className="h-6 px-2 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-950 hover:bg-zinc-50 transition-colors duration-75 cursor-pointer"
                   >
                     + Comando / Referência (/)
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsEditingContent(!isEditingContent)}
-                    className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-2 py-1 rounded-lg hover:bg-zinc-100"
+                    className="h-6 px-2 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-950 hover:bg-zinc-50 transition-colors duration-75 cursor-pointer"
                   >
                     {isEditingContent ? 'Visualizar Pílulas' : 'Editar Texto'}
                   </button>
@@ -925,7 +941,7 @@ export default function NotionProcedureWorkspace({
                     setIsEditingContent(true)
                     setTimeout(() => textareaRef.current?.focus(), 20)
                   }}
-                  className="min-h-[340px] p-4 rounded-xl border border-transparent hover:border-zinc-200/80 transition-colors cursor-text space-y-2.5 text-[13px] text-zinc-800 leading-relaxed"
+                  className="min-h-[340px] cursor-text space-y-2.5 text-[15px] leading-6 text-zinc-950"
                 >
                   {content.split('\n').map((line, lIdx) => {
                     const trimmed = line.trim()
@@ -933,21 +949,21 @@ export default function NotionProcedureWorkspace({
 
                     if (trimmed.startsWith('# ')) {
                       return (
-                        <h2 key={lIdx} className="text-lg font-bold text-zinc-900 pt-2">
+                        <h2 key={lIdx} className="text-xl font-semibold text-zinc-950 pt-3">
                           {renderRichLineWithPills(trimmed.slice(2))}
                         </h2>
                       )
                     }
                     if (trimmed.startsWith('## ')) {
                       return (
-                        <h3 key={lIdx} className="text-base font-bold text-zinc-900 pt-1.5">
+                        <h3 key={lIdx} className="text-lg font-semibold text-zinc-950 pt-2">
                           {renderRichLineWithPills(trimmed.slice(3))}
                         </h3>
                       )
                     }
                     if (trimmed.startsWith('### ')) {
                       return (
-                        <h4 key={lIdx} className="text-sm font-semibold text-zinc-900 pt-1">
+                        <h4 key={lIdx} className="text-base font-semibold text-zinc-950 pt-1.5">
                           {renderRichLineWithPills(trimmed.slice(4))}
                         </h4>
                       )
@@ -955,7 +971,7 @@ export default function NotionProcedureWorkspace({
                     if (trimmed.startsWith('* ') || trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
                       return (
                         <div key={lIdx} className="flex items-start gap-2.5 pl-5">
-                          <span className="text-zinc-900 font-bold mt-0.5">•</span>
+                          <span className="text-zinc-950 font-bold">•</span>
                           <div className="flex-1">{renderRichLineWithPills(trimmed.slice(2))}</div>
                         </div>
                       )
@@ -963,7 +979,7 @@ export default function NotionProcedureWorkspace({
                     const numMatch = trimmed.match(/^(\d+\.)\s+(.*)$/)
                     if (numMatch) {
                       return (
-                        <div key={lIdx} className="flex items-start gap-2 pt-1 font-medium text-zinc-900">
+                        <div key={lIdx} className="flex items-start gap-2 pt-1 font-semibold text-zinc-950">
                           <span>{numMatch[1]}</span>
                           <div className="flex-1">{renderRichLineWithPills(numMatch[2])}</div>
                         </div>
@@ -1007,7 +1023,7 @@ export default function NotionProcedureWorkspace({
                       }
                     }}
                     placeholder="Digite '/' para abrir o menu de formatação, etapas, ferramentas, base de conhecimento e sub-procedimentos..."
-                    className="w-full p-4 bg-zinc-50/60 border border-zinc-200 rounded-xl text-[13px] text-zinc-900 leading-relaxed focus:outline-none focus:bg-white focus:ring-1 focus:ring-zinc-300"
+                    className="block w-full px-3.5 py-3 bg-white border border-black/10 rounded-xl text-[15px] leading-6 text-zinc-950 placeholder-zinc-400 transition-colors duration-75 focus:outline-none focus:border-zinc-400 [field-sizing:content] min-h-[340px]"
                   />
                 </div>
               )}
