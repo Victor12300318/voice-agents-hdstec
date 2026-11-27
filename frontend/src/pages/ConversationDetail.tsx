@@ -1,22 +1,26 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { AnimatePresence, motion } from 'motion/react'
-import { springBubble, springTabPill, transitionPage } from '../components/motion'
 import {
-  ArrowLeft,
-  Volume2,
-  Download,
-  Sparkles,
-  Wrench,
-  FileCode,
-  Terminal,
-  Coins,
-  Copy,
-  Check,
-  User,
-  Bot,
   ArrowRightLeft,
+  Braces,
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
+  Globe,
+  Info,
+  Pause,
+  Phone,
+  Play,
+  RotateCcw,
+  RotateCw,
   ShieldAlert,
+  Sparkles,
+  Table2,
+  User,
+  Wrench,
+  X,
+  Zap,
 } from 'lucide-react'
 import { api, type ConversationDetail, type PostCallAnalysis } from '../api'
 
@@ -30,12 +34,16 @@ type TimelineItem =
       relTimeStr: string
       text: string
       trailingSpace?: boolean
+      atSecs: number
+      latencyMs?: number
+      hadTool?: boolean
     }
   | {
       kind: 'badge'
       id: string
       badgeType: 'procedure' | 'tool' | 'transfer' | 'interruption' | 'guardian'
       timeStr: string
+      relTimeStr: string
       label: string
     }
 
@@ -95,123 +103,317 @@ function formatRelativeTime(startIso: string, currentIso: string): string {
 }
 
 const RESULT_STYLES: Record<string, { label: string; cls: string }> = {
-  success: { label: 'Sucesso', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  failure: { label: 'Falha', cls: 'bg-red-50 text-red-700 border-red-200' },
-  unknown: { label: 'Desconhecido', cls: 'bg-zinc-100 text-zinc-600 border-zinc-200' },
+  success: { label: 'Bem-sucedida', cls: 'bg-emerald-50 text-emerald-700' },
+  failure: { label: 'Malsucedida', cls: 'bg-red-50 text-red-700' },
+  unknown: { label: 'Desconhecido', cls: 'bg-zinc-100 text-zinc-600' },
 }
 
 function ResultBadge({ result }: { result?: string }) {
   const style = RESULT_STYLES[result || 'unknown'] || RESULT_STYLES.unknown
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap ${style.cls}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${style.cls}`}
     >
       {style.label}
     </span>
   )
 }
 
-function PostCallAnalysisCard({ analysis }: { analysis: PostCallAnalysis }) {
-  const criteria = Object.values(analysis.evaluation_criteria_results || {})
-  const collected = Object.values(analysis.data_collection_results || {})
-  const formatValue = (v: string | number | boolean | null | undefined) => {
-    if (v === null || v === undefined || v === '') return null
-    if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
-    return String(v)
-  }
+const ENDED_REASONS: Record<string, string> = {
+  caller_hangup: 'Cliente desligou',
+  agent_ended: 'Agente encerrou',
+  transferred: 'Transferida',
+  max_duration: 'Duração máxima atingida',
+  voicemail_detected: 'Caixa postal detectada',
+  caller_silent: 'Cliente em silêncio',
+  provider_error: 'Erro do provedor de voz',
+  initiation_failed: 'Falha ao iniciar',
+  internal_error: 'Erro interno',
+  guardian_hallucination_stop: 'Encerrada pelo Guardião',
+}
 
+function formatClock(totalSecs: number): string {
+  if (!isFinite(totalSecs) || totalSecs < 0) totalSecs = 0
+  const mins = Math.floor(totalSecs / 60)
+  const secs = String(Math.floor(totalSecs % 60)).padStart(2, '0')
+  return `${mins}:${secs}`
+}
+
+function Chip({ children }: { children: React.ReactNode }) {
   return (
-    <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-zinc-100 pb-3">
-        <h3 className="text-xs font-semibold text-zinc-900 uppercase tracking-wider">
-          Análise pós-chamada
-        </h3>
-        <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-          <span>Resultado da chamada:</span>
-          <ResultBadge result={analysis.call_successful} />
-        </div>
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-[11px] font-medium whitespace-nowrap">
+      {children}
+    </span>
+  )
+}
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={() => {
+        navigator.clipboard.writeText(value)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      }}
+      className="p-1 rounded text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+    >
+      {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+    </button>
+  )
+}
+
+function PanelSection({
+  title,
+  action,
+  children,
+}: {
+  title: string
+  action?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <section className="py-5 border-b border-zinc-200/80 last:border-b-0">
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <h2 className="text-[15px] font-semibold text-zinc-900">{title}</h2>
+        {action}
       </div>
+      {children}
+    </section>
+  )
+}
 
-      {analysis.error && (
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs">
-          A análise automática não pôde ser concluída: {analysis.error}
-        </div>
-      )}
-
-      {analysis.transcript_summary && (
-        <div>
-          <span className="text-[11px] font-semibold text-zinc-500 block mb-1">Resumo</span>
-          <p className="text-xs text-zinc-800 leading-relaxed">{analysis.transcript_summary}</p>
-        </div>
-      )}
-
-      {criteria.length > 0 && (
-        <div>
-          <span className="text-[11px] font-semibold text-zinc-500 block mb-2">
-            Critérios de avaliação
-          </span>
-          <div className="space-y-2">
-            {criteria.map((r) => (
-              <div
-                key={r.criteria_id}
-                className="flex items-start justify-between gap-3 bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3"
-              >
-                <div className="min-w-0">
-                  <div className="font-mono text-xs font-semibold text-zinc-900 break-words">
-                    {r.criteria_id}
-                  </div>
-                  {r.rationale && (
-                    <p className="text-[11px] text-zinc-600 mt-1 leading-relaxed">{r.rationale}</p>
-                  )}
-                </div>
-                <ResultBadge result={r.result} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {collected.length > 0 && (
-        <div>
-          <span className="text-[11px] font-semibold text-zinc-500 block mb-2">Dados coletados</span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {collected.map((r) => {
-              const shown = formatValue(r.value)
-              return (
-                <div
-                  key={r.data_collection_id}
-                  className="bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3"
-                  title={r.rationale || undefined}
-                >
-                  <div className="font-mono text-[11px] text-zinc-500 break-words">
-                    {r.data_collection_id}
-                  </div>
-                  <div
-                    className={`text-xs mt-1 break-words ${
-                      shown === null ? 'text-zinc-400 italic' : 'font-semibold text-zinc-900'
-                    }`}
-                  >
-                    {shown === null ? 'Não informado' : shown}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {analysis.model && (
-        <div className="text-[10px] text-zinc-400 font-mono">Modelo de análise: {analysis.model}</div>
-      )}
+function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[9.5rem_1fr] gap-3 py-1.5 text-[13px] items-center">
+      <dt className="text-zinc-500">{label}</dt>
+      <dd className="text-zinc-900 flex flex-wrap items-center gap-1.5 min-w-0">{children}</dd>
     </div>
   )
 }
+
+const WAVE_BARS = 220
+const PLAYBACK_RATES = [1, 1.25, 1.5, 2, 0.75]
+
+// Player da gravação com forma de onda. Baixa o WAV uma única vez: o mesmo arquivo alimenta
+// o <audio> (via blob, o que garante seek) e o cálculo dos picos.
+function RecordingPlayer({
+  src,
+  downloadName,
+  fallbackSecs,
+  audioRef,
+  onTime,
+}: {
+  src: string | null
+  downloadName: string
+  fallbackSecs: number
+  audioRef: React.RefObject<HTMLAudioElement | null>
+  onTime: (secs: number, playing: boolean) => void
+}) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  const [peaks, setPeaks] = useState<number[] | null>(null)
+  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [playing, setPlaying] = useState(false)
+  const [current, setCurrent] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [rateIdx, setRateIdx] = useState(0)
+
+  useEffect(() => {
+    if (!src) return
+    let cancelled = false
+    let createdUrl: string | null = null
+    setLoadState('loading')
+    ;(async () => {
+      try {
+        const res = await fetch(src, { credentials: 'include' })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const buf = await res.arrayBuffer()
+        if (cancelled) return
+        createdUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))
+        setBlobUrl(createdUrl)
+        setLoadState('ready')
+        try {
+          const Ctx = window.AudioContext || (window as any).webkitAudioContext
+          const ctx = new Ctx()
+          const decoded = await ctx.decodeAudioData(buf.slice(0))
+          ctx.close()
+          if (cancelled) return
+          const bucket = Math.max(1, Math.floor(decoded.length / WAVE_BARS))
+          const out = new Array(WAVE_BARS).fill(0)
+          for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+            const data = decoded.getChannelData(ch)
+            for (let i = 0; i < WAVE_BARS; i++) {
+              let peak = 0
+              const start = i * bucket
+              const end = Math.min(data.length, start + bucket)
+              // Amostra 1 a cada 8 pontos: suficiente para o desenho e bem mais rápido.
+              for (let j = start; j < end; j += 8) {
+                const v = Math.abs(data[j])
+                if (v > peak) peak = v
+              }
+              if (peak > out[i]) out[i] = peak
+            }
+          }
+          const max = Math.max(...out, 0.01)
+          setPeaks(out.map((v) => v / max))
+        } catch {
+          setPeaks(null) // sem forma de onda, o player continua funcionando
+        }
+      } catch {
+        if (!cancelled) setLoadState('error')
+      }
+    })()
+    return () => {
+      cancelled = true
+      if (createdUrl) URL.revokeObjectURL(createdUrl)
+    }
+  }, [src])
+
+  const total = duration || fallbackSecs
+  const progress = total > 0 ? Math.min(1, current / total) : 0
+  const ready = loadState === 'ready' && !!blobUrl
+
+  const seek = (secs: number) => {
+    const el = audioRef.current
+    if (!el || !ready) return
+    el.currentTime = Math.max(0, Math.min(total, secs))
+    setCurrent(el.currentTime)
+  }
+  const toggle = () => {
+    const el = audioRef.current
+    if (!el || !ready) return
+    if (el.paused) el.play()
+    else el.pause()
+  }
+
+  const bars = peaks || new Array(WAVE_BARS).fill(0.12)
+  const btn =
+    'p-2 rounded-lg text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20'
+
+  return (
+    <div className="border-t border-zinc-200/80 bg-white flex-shrink-0">
+      <audio
+        ref={audioRef}
+        src={blobUrl || undefined}
+        preload="metadata"
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        onTimeUpdate={(e) => {
+          setCurrent(e.currentTarget.currentTime)
+          onTime(e.currentTarget.currentTime, !e.currentTarget.paused)
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={(e) => {
+          setPlaying(false)
+          onTime(e.currentTarget.currentTime, false)
+        }}
+        onEnded={() => setPlaying(false)}
+      />
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center px-3 py-2">
+        <div>
+          {src && (
+            <a
+              href={src}
+              download={downloadName}
+              title="Baixar gravação (WAV)"
+              aria-label="Baixar gravação (WAV)"
+              className={`${btn} inline-flex`}
+            >
+              <Download className="w-4 h-4" />
+            </a>
+          )}
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={() => {
+              const next = (rateIdx + 1) % PLAYBACK_RATES.length
+              setRateIdx(next)
+              if (audioRef.current) audioRef.current.playbackRate = PLAYBACK_RATES[next]
+            }}
+            title="Velocidade de reprodução"
+            className={`${btn} text-xs font-medium tabular-nums w-14`}
+          >
+            {PLAYBACK_RATES[rateIdx].toFixed(PLAYBACK_RATES[rateIdx] % 1 ? 2 : 1)}x
+          </button>
+          <button type="button" disabled={!ready} onClick={() => seek(current - 10)} title="Voltar 10 segundos" aria-label="Voltar 10 segundos" className={btn}>
+            <RotateCcw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!ready}
+            onClick={toggle}
+            title={playing ? 'Pausar' : 'Reproduzir'}
+            aria-label={playing ? 'Pausar' : 'Reproduzir'}
+            className="w-9 h-9 mx-1 rounded-lg bg-zinc-950 text-white flex items-center justify-center hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/30 focus-visible:ring-offset-2"
+          >
+            {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+          </button>
+          <button type="button" disabled={!ready} onClick={() => seek(current + 10)} title="Avançar 10 segundos" aria-label="Avançar 10 segundos" className={btn}>
+            <RotateCw className="w-4 h-4" />
+          </button>
+          <span className="ml-2 text-[13px] text-zinc-700 tabular-nums whitespace-nowrap">
+            {formatClock(current)} / {formatClock(total)}
+          </span>
+        </div>
+        <div className="text-right text-[11px] text-zinc-400 pr-1 hidden sm:block">
+          {!src
+            ? 'Sem gravação nesta conversa'
+            : loadState === 'loading'
+              ? 'Carregando gravação…'
+              : loadState === 'error'
+                ? 'Não foi possível carregar a gravação'
+                : ''}
+        </div>
+      </div>
+
+      {/* Forma de onda: clique para ir a um ponto da gravação */}
+      <div
+        role="slider"
+        tabIndex={ready ? 0 : -1}
+        aria-label="Posição na gravação"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(total)}
+        aria-valuenow={Math.round(current)}
+        aria-valuetext={`${formatClock(current)} de ${formatClock(total)}`}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          seek(((e.clientX - rect.left) / rect.width) * total)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowRight') seek(current + 5)
+          if (e.key === 'ArrowLeft') seek(current - 5)
+        }}
+        className={`h-16 px-3 pb-2 flex items-center gap-px bg-zinc-50/70 border-t border-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900/20 ${
+          ready ? 'cursor-pointer' : 'opacity-60'
+        }`}
+      >
+        {bars.map((v, i) => (
+          <span
+            key={i}
+            className={`flex-1 min-w-px rounded-full ${
+              i / WAVE_BARS < progress ? 'bg-zinc-800' : 'bg-zinc-300'
+            }`}
+            style={{ height: `${Math.max(6, v * 100)}%` }}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+type PanelTab = 'geral' | 'cliente' | 'analise' | 'ferramentas' | 'eventos'
 
 export default function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [errorMsg, setErrorMsg] = useState('')
-  const [activeTab, setActiveTab] = useState<'transcript' | 'logs'>('transcript')
+  const [panelTab, setPanelTab] = useState<PanelTab>('geral')
+  const [activeMessageId, setActiveMessageId] = useState<string | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   const [copiedAll, setCopiedAll] = useState(false)
   const [copiedBubbleId, setCopiedBubbleId] = useState<string | null>(null)
 
@@ -228,11 +430,27 @@ export default function ConversationDetailPage() {
     const items: TimelineItem[] = []
     let currentAgentName = agent?.name || 'Agente'
     let forceNewBubble = false
+    let pendingLatency: { ms: number; tool: boolean } | null = null
 
     for (const ev of events || []) {
       const timeStr = new Date(ev.created_at).toLocaleTimeString('pt-BR')
       const relTimeStr = formatRelativeTime(c.started_at, ev.created_at)
       const p = ev.payload || {}
+
+      if (ev.type === 'response_latency') {
+        // A latência é registrada no primeiro áudio da resposta: pertence à fala do agente
+        // em andamento ou, se ela ainda não começou a ser transcrita, à próxima.
+        const ms = Number(p.latency_ms)
+        const last = items[items.length - 1]
+        if (!isFinite(ms)) continue
+        if (last && last.kind === 'message' && last.role === 'agent' && last.latencyMs === undefined && !forceNewBubble) {
+          last.latencyMs = ms
+          last.hadTool = Boolean(p.had_tool_call)
+        } else {
+          pendingLatency = { ms, tool: Boolean(p.had_tool_call) }
+        }
+        continue
+      }
 
       if (ev.type === 'turn_complete') {
         forceNewBubble = true
@@ -284,7 +502,12 @@ export default function ConversationDetailPage() {
             relTimeStr,
             text: rawText,
             trailingSpace: hasTrailingSpace,
+            atSecs: Math.max(0, (new Date(ev.created_at).getTime() - new Date(c.started_at).getTime()) / 1000),
+            ...(role === 'agent' && pendingLatency
+              ? { latencyMs: pendingLatency.ms, hadTool: pendingLatency.tool }
+              : {}),
           })
+          if (role === 'agent') pendingLatency = null
           forceNewBubble = false
         }
         continue
@@ -297,6 +520,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'procedure',
           timeStr,
+          relTimeStr,
           label: `Procedimento ativado: ${p.name || ''}`,
         })
         continue
@@ -312,6 +536,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'transfer',
           timeStr,
+          relTimeStr,
           label: `Conversa transferida para ${p.to_agent_name || 'outro agente'}`,
         })
         continue
@@ -324,6 +549,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'tool',
           timeStr,
+          relTimeStr,
           label: `Ferramenta acionada: ${p.name || ''}`,
         })
         continue
@@ -335,6 +561,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'tool',
           timeStr,
+          relTimeStr,
           label: `MCP conectado (${p.tool_name || 'MCP'} • ${p.transport || ''}): ${p.tool_count ?? 0} ferramenta(s)`,
         })
         continue
@@ -346,6 +573,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'guardian',
           timeStr,
+          relTimeStr,
           label: `Falha ao conectar MCP (${p.tool_name || 'MCP'}): ${p.error || 'erro desconhecido'}`,
         })
         continue
@@ -358,6 +586,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'interruption',
           timeStr,
+          relTimeStr,
           label: 'Interrupção do cliente (barge-in)',
         })
         continue
@@ -389,6 +618,7 @@ export default function ConversationDetailPage() {
           id: String(ev.id),
           badgeType: 'guardian',
           timeStr,
+          relTimeStr,
           label,
         })
       }
@@ -426,488 +656,591 @@ export default function ConversationDetailPage() {
     setTimeout(() => setCopiedBubbleId(null), 1500)
   }
 
+  // Destaca na transcrição a fala que está tocando na gravação.
+  const handlePlayerTime = useCallback(
+    (secs: number, playing: boolean) => {
+      if (!playing) {
+        setActiveMessageId(null)
+        return
+      }
+      let current: string | null = null
+      for (const item of timeline) {
+        if (item.kind === 'message' && item.atSecs - 0.8 <= secs) current = item.id
+      }
+      setActiveMessageId(current)
+    },
+    [timeline],
+  )
+
   if (!detail) {
     return (
       <div className="flex items-center justify-center p-12 text-zinc-500 text-sm">
-        {errorMsg || 'Carregando detalhes da conversa…'}
+        {errorMsg || 'Carregando conversa…'}
       </div>
     )
   }
 
   const { conversation: c, agent, events, tool_executions: execs } = detail
+  const analysis: PostCallAnalysis | undefined = c.metadata?.analysis
+  const criteria = Object.values(analysis?.evaluation_criteria_results || {})
+  const collected = Object.values(analysis?.data_collection_results || {})
+  const durationSecs = (c.duration_ms || 0) / 1000
 
-  const formatDuration = (ms: number | null) => {
-    if (!ms) return '0s'
-    const totalSecs = Math.round(ms / 1000)
-    const mins = Math.floor(totalSecs / 60)
-    const secs = totalSecs % 60
-    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`
+  const allVars: Record<string, string> = c.variables || {}
+  const systemVarNames = new Set(['horario', 'data', 'hora', 'dia_semana', 'id_conversa'])
+  const isSystemVar = (k: string) => k.startsWith('system__') || systemVarNames.has(k)
+  const dynamicVars = Object.entries(allVars).filter(([k]) => !isSystemVar(k))
+  const systemVars = Object.entries(allVars).filter(([k]) => isSystemVar(k))
+
+  const channelLabel =
+    c.direction === 'inbound' || c.direction === 'outbound' ? 'Telefonia' : 'Navegador'
+  const directionLabel =
+    c.direction === 'inbound' ? 'Entrada' : c.direction === 'outbound' ? 'Saída' : null
+  const usage = c.tokens_usage?.tokens_usage || {}
+
+  const seekTo = (secs: number) => {
+    const el = audioRef.current
+    if (!el || !el.src) return
+    el.currentTime = Math.max(0, secs - 0.8)
+    el.play()
+  }
+
+  const formatCollected = (v: string | number | boolean | null | undefined) => {
+    if (v === null || v === undefined || v === '') return null
+    if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
+    return String(v)
+  }
+
+  const tabs: { key: PanelTab; label: string; count?: number }[] = [
+    { key: 'geral', label: 'Visão geral' },
+    { key: 'cliente', label: 'Dados do cliente' },
+    { key: 'analise', label: 'Análise' },
+    { key: 'ferramentas', label: 'Ferramentas', count: execs?.length || 0 },
+    { key: 'eventos', label: 'Eventos' },
+  ]
+
+  const badgeIcon = (t: string) => {
+    if (t === 'procedure') return <Sparkles className="w-3.5 h-3.5" />
+    if (t === 'transfer') return <ArrowRightLeft className="w-3.5 h-3.5" />
+    if (t === 'tool') return <Wrench className="w-3.5 h-3.5" />
+    if (t === 'guardian') return <ShieldAlert className="w-3.5 h-3.5" />
+    return <Zap className="w-3.5 h-3.5" />
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      {/* Top Header */}
-      <div className="space-y-2 border-b border-zinc-200/80 pb-5">
-        <Link
-          to="/conversations"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Voltar para Conversas
-        </Link>
-
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight text-zinc-900">
-                Conversa com {agent?.name || 'Agente'}
-              </h1>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                  c.status === 'completed'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-zinc-100 text-zinc-700'
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    c.status === 'completed' ? 'bg-emerald-500' : 'bg-zinc-400'
-                  }`}
-                />
-                {c.status === 'completed' ? 'Finalizada' : c.status}
-              </span>
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded font-mono font-medium ${
-                  c.is_test
-                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                    : 'bg-zinc-100 text-zinc-700'
-                }`}
-              >
-                {c.is_test ? 'Teste (Draft)' : 'Produção'}
-              </span>
-            </div>
-            <p className="text-xs text-zinc-500 mt-1">
-              Iniciada em {new Date(c.started_at).toLocaleString('pt-BR')} • Duração:{' '}
-              {formatDuration(c.duration_ms)} • Motivo: {c.ended_reason}
-            </p>
-          </div>
-
-          {/* Botão rápido de copiar transcrição em 1 clique no topo */}
+    <div className="-m-6 sm:-m-8 flex flex-col lg:h-[calc(100dvh-3.25rem)] bg-white">
+      {/* Barra de título */}
+      <div className="flex items-center justify-between gap-3 px-4 h-12 border-b border-zinc-200/80 flex-shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="text-sm font-semibold text-zinc-900 truncate">
+            Conversa com {agent?.name || 'Agente'}
+          </h1>
+          <Chip>{c.is_test ? 'Teste' : 'Produção'}</Chip>
+        </div>
+        <div className="flex items-center gap-1 flex-shrink-0">
           <button
             type="button"
             onClick={handleCopyFullTranscript}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold shadow-2xs transition-colors cursor-pointer ${
-              copiedAll
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                : 'bg-white hover:bg-zinc-50 border-zinc-200/90 text-zinc-900'
-            }`}
+            disabled={timeline.length === 0}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
           >
             {copiedAll ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Transcrição copiada!</span>
-              </>
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
             ) : (
-              <>
-                <Copy className="w-3.5 h-3.5 text-zinc-600" />
-                <span>Copiar transcrição</span>
-              </>
+              <Copy className="w-3.5 h-3.5" />
             )}
+            {copiedAll ? 'Transcrição copiada' : 'Copiar transcrição'}
           </button>
+          <Link
+            to="/conversations"
+            title="Fechar e voltar para Conversas"
+            aria-label="Fechar e voltar para Conversas"
+            className="p-2 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+          >
+            <X className="w-4 h-4" />
+          </Link>
         </div>
       </div>
 
       {errorMsg && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-xs">
+        <div className="m-3 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-xs">
           {errorMsg}
         </div>
       )}
 
-      {/* Cost & Tokens Card */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-zinc-100 pb-3">
-          <div className="flex items-center gap-2">
-            <Coins className="w-4 h-4 text-emerald-600" />
-            <h3 className="text-xs font-semibold text-zinc-900 uppercase tracking-wider">
-              Consumo de Tokens & Custo da Chamada
-            </h3>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-[11px] font-mono text-zinc-500">
-              Método:{' '}
-              {c.tokens_usage?.method === 'tokens'
-                ? 'Tokens Reais da API'
-                : 'Estimativa por Duração'}
+      <div className="flex flex-col lg:flex-row flex-1 min-h-0">
+        {/* Transcrição */}
+        <div className="lg:flex-1 lg:min-w-0 lg:overflow-y-auto overscroll-contain px-3 sm:px-4 py-5">
+          <p className="text-center text-xs text-zinc-700 mb-4">
+            Conversa iniciada via{' '}
+            <span className="inline-flex items-center gap-1 font-medium">
+              {channelLabel === 'Telefonia' ? (
+                <Phone className="w-3 h-3" />
+              ) : (
+                <Globe className="w-3 h-3" />
+              )}
+              {channelLabel}
+              {directionLabel ? ` (${directionLabel.toLowerCase()})` : ''}
             </span>
-            <div className="font-mono text-sm font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
-              ${(c.cost_usd || 0).toFixed(4)}{' '}
-              <span className="text-xs font-normal text-zinc-600">
-                (R$ {(c.cost_brl || 0).toFixed(2)})
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3">
-            <span className="text-zinc-500 block text-[11px] mb-1">Áudio Entrada (Caller)</span>
-            <div className="font-mono font-semibold text-zinc-900">
-              {c.tokens_usage?.tokens_usage?.input_audio_tokens?.toLocaleString() || 0} tokens
-            </div>
-            <div className="text-[10px] text-zinc-400 mt-1 font-mono">
-              ${(c.tokens_usage?.input_audio_cost_usd || 0).toFixed(4)}
-            </div>
-          </div>
-
-          <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3">
-            <span className="text-zinc-500 block text-[11px] mb-1">Áudio Saída (Agente)</span>
-            <div className="font-mono font-semibold text-zinc-900">
-              {c.tokens_usage?.tokens_usage?.output_audio_tokens?.toLocaleString() || 0} tokens
-            </div>
-            <div className="text-[10px] text-zinc-400 mt-1 font-mono">
-              ${(c.tokens_usage?.output_audio_cost_usd || 0).toFixed(4)}
-            </div>
-          </div>
-
-          <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3">
-            <span className="text-zinc-500 block text-[11px] mb-1">Texto Entrada (Prompt / MCP)</span>
-            <div className="font-mono font-semibold text-zinc-900">
-              {c.tokens_usage?.tokens_usage?.input_text_tokens?.toLocaleString() || 0} tokens
-            </div>
-            <div className="text-[10px] text-zinc-400 mt-1 font-mono">
-              ${(c.tokens_usage?.input_text_cost_usd || 0).toFixed(4)}
-            </div>
-          </div>
-
-          <div className="bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3">
-            <span className="text-zinc-500 block text-[11px] mb-1">Total de Tokens</span>
-            <div className="font-mono font-semibold text-zinc-900">
-              {(c.tokens_usage?.tokens_usage?.total_tokens || 0).toLocaleString()} tokens
-            </div>
-            <div className="text-[10px] text-emerald-600 font-medium mt-1">{c.model}</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Análise pós-chamada (critérios de avaliação, coleta de dados e resumo) */}
-      {c.metadata?.analysis && <PostCallAnalysisCard analysis={c.metadata.analysis} />}
-
-      {/* Audio Player Card */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider flex items-center gap-1.5">
-            <Volume2 className="w-4 h-4 text-zinc-500" />
-            Gravação de Áudio Estéreo (PCM16 WAV 24 kHz)
-          </h3>
-          {c.recording_key && (
-            <a
-              href={`/api/conversations/${c.id}/audio`}
-              download={`conversa-${c.id}.wav`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 rounded-lg text-xs font-medium text-zinc-800 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Baixar WAV
-            </a>
-          )}
-        </div>
-
-        {c.recording_key ? (
-          <div className="space-y-2">
-            <audio controls src={`/api/conversations/${c.id}/audio`} className="w-full h-10" />
-            <p className="text-[11px] text-zinc-400">
-              Canal Esquerdo: Áudio do Cliente • Canal Direito: Áudio Nativo do Agente (24 kHz)
-            </p>
-          </div>
-        ) : (
-          <p className="text-xs text-zinc-400 italic">
-            Nenhuma gravação de áudio registrada para esta conversa.
           </p>
-        )}
-      </div>
 
-      {/* Tabs: Transcript vs Execution Logs */}
-      <div className="border-b border-zinc-200 flex items-center justify-between gap-4 text-xs font-medium">
-        <div className="flex gap-4">
-          <button
-            onClick={() => setActiveTab('transcript')}
-            className={`relative pb-2.5 -mb-px transition-colors cursor-pointer ${
-              activeTab === 'transcript'
-                ? 'text-zinc-950 font-semibold'
-                : 'text-zinc-500 hover:text-zinc-800'
-            }`}
-          >
-            Transcrição da Conversa
-            {activeTab === 'transcript' && (
-              <motion.span
-                layoutId="conv-detail-tab-indicator"
-                transition={springTabPill}
-                className="absolute inset-x-0 bottom-0 h-0.5 bg-zinc-900 rounded-full"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('logs')}
-            className={`relative pb-2.5 -mb-px transition-colors cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'logs'
-                ? 'text-zinc-950 font-semibold'
-                : 'text-zinc-500 hover:text-zinc-800'
-            }`}
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            Logs de Execução & Tools ({execs?.length || 0})
-            {activeTab === 'logs' && (
-              <motion.span
-                layoutId="conv-detail-tab-indicator"
-                transition={springTabPill}
-                className="absolute inset-x-0 bottom-0 h-0.5 bg-zinc-900 rounded-full"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-        </div>
-
-        {activeTab === 'transcript' && timeline.length > 0 && (
-          <button
-            type="button"
-            onClick={handleCopyFullTranscript}
-            className="mb-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition-colors cursor-pointer"
-          >
-            {copiedAll ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="text-emerald-700 font-semibold">Copiado!</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copiar tudo em 1 clique</span>
-              </>
-            )}
-          </button>
-        )}
-      </div>
-
-      {/* Tab 1: Transcript Consolidada e Legível */}
-      <AnimatePresence mode="wait">
-      {activeTab === 'transcript' && (
-        <motion.div
-          key="tab-transcript"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, transition: { duration: 0.12 } }}
-          transition={transitionPage}
-          className="bg-white border border-zinc-200/80 rounded-2xl p-6 shadow-xs space-y-4"
-        >
           {timeline.length === 0 ? (
-            <div className="py-12 text-center text-xs text-zinc-400">
-              Nenhuma fala registrada na transcrição desta conversa.
-            </div>
+            <p className="py-16 text-center text-sm text-zinc-400">
+              Nenhuma fala foi registrada nesta conversa.
+            </p>
           ) : (
-            <div className="space-y-4">
-              {timeline.map((item, idx) => {
+            <ol className="space-y-1">
+              {timeline.map((item) => {
                 if (item.kind === 'badge') {
                   return (
-                    <motion.div
+                    <li
                       key={item.id}
-                      initial={{ opacity: 0, scale: 0.94, y: 4 }}
-                      animate={{ opacity: 1, scale: 1, y: 0 }}
-                      transition={{ ...springBubble, delay: Math.min(idx, 12) * 0.018 }}
-                      className="flex justify-center my-1.5"
+                      className={`flex items-center gap-3 px-3 py-1.5 text-xs ${
+                        item.badgeType === 'guardian' ? 'text-rose-700' : 'text-zinc-500'
+                      }`}
                     >
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium border ${
-                          item.badgeType === 'procedure'
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : item.badgeType === 'transfer'
-                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                              : item.badgeType === 'tool'
-                                ? 'bg-sky-50 text-sky-800 border-sky-200'
-                                : item.badgeType === 'guardian'
-                                  ? 'bg-rose-50 text-rose-800 border-rose-200 font-semibold'
-                                  : 'bg-zinc-100 text-zinc-600 border-zinc-200'
-                        }`}
-                      >
-                        {item.badgeType === 'procedure' && (
-                          <Sparkles className="w-3 h-3 text-amber-600" />
-                        )}
-                        {item.badgeType === 'transfer' && (
-                          <ArrowRightLeft className="w-3 h-3 text-indigo-600" />
-                        )}
-                        {item.badgeType === 'tool' && <Wrench className="w-3 h-3 text-sky-600" />}
-                        {item.badgeType === 'guardian' && (
-                          <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                        )}
-                        <span>{item.label}</span>
-                        <span className="opacity-60 font-mono text-[10px]">• {item.timeStr}</span>
+                      <span className="w-9 flex justify-center flex-shrink-0">
+                        {badgeIcon(item.badgeType)}
                       </span>
-                    </motion.div>
+                      <span className="min-w-0 break-words">{item.label}</span>
+                      <span className="tabular-nums text-zinc-400 flex-shrink-0">
+                        {item.relTimeStr}
+                      </span>
+                    </li>
                   )
                 }
 
                 const isCaller = item.role === 'caller'
+                const isActive = activeMessageId === item.id
                 const isCopied = copiedBubbleId === item.id
-
                 return (
-                  <motion.div
+                  <li
                     key={item.id}
-                    initial={{ opacity: 0, x: isCaller ? 8 : -8, y: 4 }}
-                    animate={{ opacity: 1, x: 0, y: 0 }}
-                    transition={{ ...springBubble, delay: Math.min(idx, 12) * 0.018 }}
-                    className={`flex items-start gap-3 group ${
-                      isCaller ? 'justify-end' : 'justify-start'
+                    className={`group flex items-start gap-3 px-3 py-3 rounded-2xl border transition-colors ${
+                      isActive ? 'border-zinc-200 bg-zinc-50/80' : 'border-transparent'
                     }`}
                   >
-                    {/* Avatar do Agente à esquerda */}
-                    {!isCaller && (
-                      <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-indigo-500 via-purple-400 to-sky-300 flex items-center justify-center text-white flex-shrink-0 mt-0.5 shadow-2xs">
-                        <Bot className="w-3.5 h-3.5" />
-                      </div>
+                    {isCaller ? (
+                      <span className="w-9 h-9 rounded-full bg-zinc-800 text-white flex items-center justify-center flex-shrink-0">
+                        <User className="w-4 h-4" />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-9 h-9 rounded-full flex-shrink-0 bg-[radial-gradient(circle_at_30%_30%,#9ec5d6,#2f4a5c_45%,#0d1418_80%)]"
+                      />
                     )}
-
-                    <div
-                      className={`relative max-w-[78%] rounded-2xl px-4 py-3 shadow-2xs transition-colors ${
-                        isCaller
-                          ? 'bg-zinc-900 text-white rounded-br-xs'
-                          : 'bg-[#f4f4f6] border border-zinc-200/70 text-zinc-900 rounded-bl-xs'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-4 mb-1">
-                        <div className="flex items-center gap-1.5 text-[11px]">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] text-zinc-500">
+                        {isCaller ? 'Usuário' : item.speaker === (agent?.name || 'Agente') ? 'Agente' : item.speaker}
+                      </div>
+                      <p className="text-sm text-zinc-900 leading-relaxed whitespace-pre-wrap break-words mt-0.5">
+                        {item.text}
+                      </p>
+                      <div className="flex items-center gap-3 mt-1.5 text-[13px] text-zinc-500">
+                        <button
+                          type="button"
+                          onClick={() => seekTo(item.atSecs)}
+                          disabled={!c.recording_key}
+                          title="Ouvir a partir deste ponto"
+                          className="tabular-nums rounded hover:text-zinc-950 cursor-pointer disabled:cursor-default disabled:hover:text-zinc-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+                        >
+                          {item.relTimeStr}
+                        </button>
+                        {item.latencyMs !== undefined && (
                           <span
-                            className={`font-semibold ${
-                              isCaller ? 'text-zinc-200' : 'text-zinc-800'
-                            }`}
+                            className="tabular-nums border-l border-zinc-200 pl-3"
+                            title="Tempo entre o fim da fala do cliente e o início da resposta do agente"
                           >
-                            {item.speaker}
+                            Resposta em {Math.round(item.latencyMs)} ms
+                            {item.hadTool ? ' (com ferramenta)' : ''}
                           </span>
-                          <span className={isCaller ? 'text-zinc-400' : 'text-zinc-400'}>•</span>
-                          <span
-                            className={`font-mono text-[10px] ${
-                              isCaller ? 'text-zinc-400' : 'text-zinc-500'
-                            }`}
-                          >
-                            {item.timeStr} ({item.relTimeStr})
-                          </span>
-                        </div>
-
+                        )}
                         <button
                           type="button"
                           onClick={() => handleCopyBubble(item.id, item.speaker, item.text)}
-                          title="Copiar esta mensagem"
-                          className={`opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded cursor-pointer ${
-                            isCaller
-                              ? 'text-zinc-400 hover:text-white hover:bg-zinc-800'
-                              : 'text-zinc-400 hover:text-zinc-800 hover:bg-zinc-200/70'
-                          }`}
+                          title="Copiar esta fala"
+                          aria-label="Copiar esta fala"
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition-opacity cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
                         >
                           {isCopied ? (
-                            <Check className="w-3 h-3 text-emerald-500" />
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
                           ) : (
-                            <Copy className="w-3 h-3" />
+                            <Copy className="w-3.5 h-3.5" />
                           )}
                         </button>
                       </div>
-
-                      <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap break-words">
-                        {item.text}
-                      </p>
                     </div>
-
-                    {/* Avatar do Cliente à direita */}
-                    {isCaller && (
-                      <div className="w-7 h-7 rounded-full bg-zinc-900 text-white flex items-center justify-center flex-shrink-0 mt-0.5 shadow-2xs">
-                        <User className="w-3.5 h-3.5" />
-                      </div>
-                    )}
-                  </motion.div>
+                  </li>
                 )
               })}
-            </div>
+            </ol>
           )}
-        </motion.div>
-      )}
+        </div>
 
-      {/* Tab 2: Execution Logs */}
-      {activeTab === 'logs' && (
-        <motion.div
-          key="tab-logs"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, transition: { duration: 0.12 } }}
-          transition={transitionPage}
-          className="space-y-4"
-        >
-          <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-3">
-            <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider flex items-center gap-1.5">
-              <Wrench className="w-4 h-4 text-zinc-500" />
-              Chamadas de Ferramentas ({execs?.length || 0})
-            </h4>
+        {/* Painel lateral */}
+        <aside className="lg:w-[42%] lg:max-w-[36rem] lg:min-w-[22rem] flex flex-col min-h-0 border-t lg:border-t-0 lg:border-l border-zinc-200/80">
+          <div
+            role="tablist"
+            aria-label="Detalhes da conversa"
+            className="flex items-center gap-0.5 px-3 pt-2 border-b border-zinc-200/80 overflow-x-auto [scrollbar-width:none] flex-shrink-0"
+          >
+            {tabs.map((t) => {
+              const selected = panelTab === t.key
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setPanelTab(t.key)}
+                  className={`relative px-2.5 py-2 text-[13px] whitespace-nowrap rounded-t-lg transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900/20 ${
+                    selected
+                      ? 'text-zinc-950 font-semibold border border-zinc-200 border-b-white bg-white -mb-px'
+                      : 'text-zinc-500 hover:text-zinc-900 border border-transparent'
+                  }`}
+                >
+                  {t.label}
+                  {t.count ? <span className="ml-1.5 text-zinc-400 font-normal">{t.count}</span> : null}
+                </button>
+              )
+            })}
+          </div>
 
-            {!execs || execs.length === 0 ? (
-              <p className="text-xs text-zinc-400 italic">
-                Nenhuma ferramenta foi acionada nesta chamada.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {execs.map((ex) => (
-                  <div
-                    key={ex.id}
-                    className="p-4 bg-zinc-50 border border-zinc-200 rounded-xl text-xs space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-zinc-900 flex items-center gap-1.5">
-                        <Wrench className="w-3.5 h-3.5 text-zinc-500" />@{ex.tool_name}
+          <div role="tabpanel" className="lg:flex-1 lg:overflow-y-auto overscroll-contain px-4">
+            {panelTab === 'geral' && (
+              <>
+                <PanelSection title="Resumo">
+                  {analysis?.transcript_summary ? (
+                    <p className="text-[13px] text-zinc-800 leading-relaxed">
+                      {analysis.transcript_summary}
+                    </p>
+                  ) : (
+                    <p className="text-[13px] text-zinc-500 leading-relaxed">
+                      Esta conversa não tem resumo. Para gerar resumos, configure a análise
+                      pós-chamada na aba Análise do agente.
+                    </p>
+                  )}
+                </PanelSection>
+
+                <PanelSection title="Metadados">
+                  <dl>
+                    <MetaRow label="ID da conversa">
+                      <span className="font-mono text-xs break-all">{c.id}</span>
+                      <CopyButton value={c.id} label="Copiar ID da conversa" />
+                    </MetaRow>
+                    <MetaRow label="Data">
+                      {new Date(c.started_at).toLocaleString('pt-BR', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </MetaRow>
+                    <MetaRow label="Agente">
+                      <Link to={`/agents/${c.agent_id}`} className="hover:underline">
+                        {agent?.name || 'Agente'}
+                      </Link>
+                    </MetaRow>
+                    <MetaRow label="Status">
+                      {analysis ? (
+                        <ResultBadge result={analysis.call_successful} />
+                      ) : (
+                        <Chip>{c.status === 'completed' ? 'Finalizada' : c.status}</Chip>
+                      )}
+                    </MetaRow>
+                    <MetaRow label="Canal">
+                      {channelLabel}
+                      {directionLabel && <Chip>{directionLabel}</Chip>}
+                    </MetaRow>
+                    <MetaRow label="Ambiente">
+                      <Chip>{c.is_test ? 'teste' : 'produção'}</Chip>
+                    </MetaRow>
+                    {c.from_number && (
+                      <MetaRow label="Número do cliente">
+                        <span className="tabular-nums">{c.from_number}</span>
+                        <CopyButton value={c.from_number} label="Copiar número do cliente" />
+                      </MetaRow>
+                    )}
+                    {c.to_number && (
+                      <MetaRow label="Número do agente">
+                        <span className="tabular-nums">{c.to_number}</span>
+                      </MetaRow>
+                    )}
+                    <MetaRow label="Duração">{formatClock(durationSecs)}</MetaRow>
+                    <MetaRow label="Encerramento">
+                      {ENDED_REASONS[c.ended_reason] || c.ended_reason || 'Em andamento'}
+                    </MetaRow>
+                    <MetaRow label="Modelo de voz">{c.model}</MetaRow>
+                  </dl>
+                </PanelSection>
+
+                <PanelSection title="Custo">
+                  <dl>
+                    <MetaRow label="Custo da chamada">
+                      <span className="tabular-nums">
+                        R$ {(c.cost_brl || 0).toFixed(2)}{' '}
+                        <span className="text-zinc-500">(US$ {(c.cost_usd || 0).toFixed(4)})</span>
                       </span>
-                      <span className="text-[11px] font-mono text-zinc-500">
-                        {ex.execution_time_ms}ms • Status: {ex.status}
+                    </MetaRow>
+                    <MetaRow label="Como foi calculado">
+                      {c.tokens_usage?.method === 'tokens'
+                        ? 'Tokens informados pelo provedor'
+                        : 'Estimativa pela duração'}
+                    </MetaRow>
+                    <MetaRow label="Áudio do cliente">
+                      <span className="tabular-nums">
+                        {(usage.input_audio_tokens || 0).toLocaleString('pt-BR')} tokens
                       </span>
-                    </div>
+                    </MetaRow>
+                    <MetaRow label="Áudio do agente">
+                      <span className="tabular-nums">
+                        {(usage.output_audio_tokens || 0).toLocaleString('pt-BR')} tokens
+                      </span>
+                    </MetaRow>
+                    <MetaRow label="Texto de entrada">
+                      <span className="tabular-nums">
+                        {(usage.input_text_tokens || 0).toLocaleString('pt-BR')} tokens
+                      </span>
+                    </MetaRow>
+                    <MetaRow label="Total">
+                      <span className="tabular-nums">
+                        {(usage.total_tokens || 0).toLocaleString('pt-BR')} tokens
+                      </span>
+                    </MetaRow>
+                  </dl>
+                </PanelSection>
+              </>
+            )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-                      <div>
-                        <span className="text-[10px] text-zinc-500 uppercase font-semibold block mb-1">
-                          Request Payload
-                        </span>
-                        <pre className="bg-zinc-900 text-zinc-100 p-2.5 rounded-lg text-[11px] font-mono overflow-x-auto">
-                          {JSON.stringify(ex.request, null, 2)}
-                        </pre>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-zinc-500 uppercase font-semibold block mb-1">
-                          Response
-                        </span>
-                        <pre className="bg-zinc-900 text-zinc-100 p-2.5 rounded-lg text-[11px] font-mono overflow-x-auto">
-                          {JSON.stringify(ex.response, null, 2)}
-                        </pre>
-                      </div>
+            {panelTab === 'cliente' && (
+              <>
+                <PanelSection title="Variáveis dinâmicas">
+                  {dynamicVars.length === 0 ? (
+                    <p className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-zinc-100 text-[13px] text-zinc-700">
+                      <Info className="w-4 h-4 flex-shrink-0" />
+                      Esta conversa não recebeu variáveis dinâmicas.
+                    </p>
+                  ) : (
+                    <VarList entries={dynamicVars} />
+                  )}
+                </PanelSection>
+                <PanelSection title="Variáveis do sistema">
+                  <VarList entries={systemVars} />
+                </PanelSection>
+              </>
+            )}
+
+            {panelTab === 'analise' && (
+              <>
+                {!analysis ? (
+                  <PanelSection title="Resultados">
+                    <p className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-zinc-100 text-[13px] text-zinc-700 leading-relaxed">
+                      <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      Esta conversa não foi analisada. Configure critérios de avaliação e coleta de
+                      dados na aba Análise do agente; a análise roda ao fim de cada nova conversa.
+                    </p>
+                  </PanelSection>
+                ) : (
+                  <>
+                    <PanelSection title="Metadados">
+                      <dl>
+                        <MetaRow label="Resultado da chamada">
+                          <ResultBadge result={analysis.call_successful} />
+                        </MetaRow>
+                        {analysis.model && <MetaRow label="Modelo de análise">{analysis.model}</MetaRow>}
+                        {analysis.analyzed_at && (
+                          <MetaRow label="Analisada em">
+                            {new Date(analysis.analyzed_at).toLocaleString('pt-BR', {
+                              dateStyle: 'short',
+                              timeStyle: 'short',
+                            })}
+                          </MetaRow>
+                        )}
+                      </dl>
+                      {analysis.error && (
+                        <p className="mt-3 px-3 py-2.5 rounded-xl bg-amber-50 text-[13px] text-amber-900 leading-relaxed">
+                          A análise não foi concluída: {analysis.error}
+                        </p>
+                      )}
+                    </PanelSection>
+
+                    <PanelSection title="Critérios de avaliação">
+                      {criteria.length === 0 ? (
+                        <p className="text-[13px] text-zinc-500">Nenhum critério configurado.</p>
+                      ) : (
+                        <ul className="space-y-4">
+                          {criteria.map((r) => (
+                            <li key={r.criteria_id}>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-[13px] font-semibold text-zinc-900 break-words">
+                                  {r.criteria_id}
+                                </span>
+                                <ResultBadge result={r.result} />
+                              </div>
+                              {r.rationale && (
+                                <p className="text-[13px] text-zinc-500 leading-relaxed mt-1">
+                                  {r.rationale}
+                                </p>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </PanelSection>
+
+                    <PanelSection title="Coleta de dados">
+                      {collected.length === 0 ? (
+                        <p className="text-[13px] text-zinc-500">Nenhum dado configurado.</p>
+                      ) : (
+                        <ul className="space-y-4">
+                          {collected.map((r) => {
+                            const shown = formatCollected(r.value)
+                            return (
+                              <li key={r.data_collection_id}>
+                                <div className="flex items-center gap-2">
+                                  <Table2 className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+                                  <span className="text-[13px] font-semibold text-zinc-900 break-words">
+                                    {r.data_collection_id}
+                                  </span>
+                                  <Chip>{typeof r.value === 'boolean' ? 'boolean' : typeof r.value === 'number' ? 'number' : 'string'}</Chip>
+                                </div>
+                                {r.rationale && (
+                                  <p className="text-[13px] text-zinc-500 leading-relaxed mt-1 ml-5.5">
+                                    {r.rationale}
+                                  </p>
+                                )}
+                                <div className="mt-2 ml-5.5 flex items-center gap-1">
+                                  <span
+                                    className={`inline-block px-2.5 py-1.5 rounded-lg border text-[13px] break-all ${
+                                      shown === null
+                                        ? 'border-dashed border-zinc-200 text-zinc-400'
+                                        : 'border-zinc-200 text-zinc-900'
+                                    }`}
+                                  >
+                                    {shown === null ? 'Não informado' : shown}
+                                  </span>
+                                  {shown !== null && (
+                                    <CopyButton value={shown} label={`Copiar ${r.data_collection_id}`} />
+                                  )}
+                                </div>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )}
+                    </PanelSection>
+                  </>
+                )}
+              </>
+            )}
+
+            {panelTab === 'ferramentas' && (
+              <PanelSection title="Chamadas de ferramentas">
+                {!execs || execs.length === 0 ? (
+                  <p className="text-[13px] text-zinc-500">
+                    Nenhuma ferramenta foi acionada nesta conversa.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {execs.map((ex) => (
+                      <li key={ex.id}>
+                        <details className="group/tool border border-zinc-200 rounded-xl">
+                          <summary className="flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer list-none rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20">
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Wrench className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+                              <span className="font-mono text-xs font-semibold text-zinc-900 truncate">
+                                {ex.tool_name}
+                              </span>
+                            </span>
+                            <span className="flex items-center gap-2 flex-shrink-0 text-xs text-zinc-500 tabular-nums">
+                              {ex.execution_time_ms} ms
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                  ex.status === 'success'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-red-50 text-red-700'
+                                }`}
+                              >
+                                {ex.status === 'success'
+                                  ? 'Sucesso'
+                                  : ex.status === 'rejected'
+                                    ? 'Rejeitada'
+                                    : 'Erro'}
+                              </span>
+                              <ChevronDown className="w-3.5 h-3.5 transition-transform group-open/tool:rotate-180" />
+                            </span>
+                          </summary>
+                          <div className="px-3 pb-3 space-y-2">
+                            <div>
+                              <span className="text-[11px] text-zinc-500 block mb-1">Enviado</span>
+                              <pre className="bg-zinc-950 text-zinc-100 p-2.5 rounded-lg text-[11px] font-mono overflow-x-auto">
+                                {JSON.stringify(ex.request, null, 2)}
+                              </pre>
+                            </div>
+                            <div>
+                              <span className="text-[11px] text-zinc-500 block mb-1">Resposta</span>
+                              <pre className="bg-zinc-950 text-zinc-100 p-2.5 rounded-lg text-[11px] font-mono overflow-x-auto max-h-72">
+                                {JSON.stringify(ex.response, null, 2)}
+                              </pre>
+                            </div>
+                          </div>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </PanelSection>
+            )}
+
+            {panelTab === 'eventos' && (
+              <PanelSection title={`Eventos da sessão (${events.length})`}>
+                <div className="bg-zinc-950 text-zinc-200 p-3 rounded-xl text-[11px] font-mono space-y-1 overflow-x-auto">
+                  {events.map((ev) => (
+                    <div key={ev.id} className="whitespace-nowrap">
+                      <span className="text-zinc-500">
+                        {formatRelativeTime(c.started_at, ev.created_at)}
+                      </span>{' '}
+                      <span className="text-emerald-400 font-semibold">{ev.type}</span>{' '}
+                      <span className="text-zinc-400">{JSON.stringify(ev.payload)}</span>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              </PanelSection>
             )}
           </div>
+        </aside>
+      </div>
 
-          <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-2">
-            <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider flex items-center gap-1.5">
-              <FileCode className="w-4 h-4 text-zinc-500" />
-              Eventos Brutos do WebSocket ({events.length})
-            </h4>
-            <div className="bg-zinc-900 text-zinc-200 p-4 rounded-xl text-[11px] font-mono max-h-72 overflow-y-auto overscroll-contain space-y-1">
-              {events.map((ev) => (
-                <div key={ev.id} className="truncate">
-                  <span className="text-zinc-500">
-                    [{new Date(ev.created_at).toLocaleTimeString('pt-BR')}]
-                  </span>{' '}
-                  <span className="text-emerald-400 font-semibold">{ev.type}</span>:{' '}
-                  <span className="text-zinc-400">{JSON.stringify(ev.payload)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </motion.div>
-      )}
-      </AnimatePresence>
+      <RecordingPlayer
+        src={c.recording_key ? `/api/conversations/${c.id}/audio` : null}
+        downloadName={`conversa-${c.id}.wav`}
+        fallbackSecs={durationSecs}
+        audioRef={audioRef}
+        onTime={handlePlayerTime}
+      />
     </div>
+  )
+}
+
+function VarList({ entries }: { entries: [string, string][] }) {
+  if (entries.length === 0) {
+    return <p className="text-[13px] text-zinc-500">Nenhuma variável.</p>
+  }
+  return (
+    <ul>
+      {entries.map(([name, value]) => (
+        <li key={name} className="flex items-center justify-between gap-4 py-2 text-[13px]">
+          <span className="flex items-center gap-2 min-w-0">
+            <Braces className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" />
+            <span className="font-medium text-zinc-900 break-all">{name}</span>
+          </span>
+          <span className="flex items-center gap-1 min-w-0">
+            <span className={`truncate max-w-56 ${value ? 'text-zinc-600' : 'text-zinc-400'}`} title={value}>
+              {value || 'vazio'}
+            </span>
+            {value && <CopyButton value={value} label={`Copiar ${name}`} />}
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
