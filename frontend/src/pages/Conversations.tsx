@@ -102,7 +102,8 @@ export default function Conversations() {
       }
       if (!term) return true
       const title: string = c.metadata?.analysis?.call_summary_title || ''
-      return [title, c.agent_name || '', c.from_number || '', c.id, c.model].some((v) =>
+      const tags: string[] = c.metadata?.review?.tags || []
+      return [title, c.agent_name || '', c.from_number || '', c.id, c.model, ...tags].some((v) =>
         v.toLowerCase().includes(term),
       )
     })
@@ -342,6 +343,19 @@ export default function Conversations() {
                       {c.is_test && (
                         <span className="px-1.5 py-0.5 rounded-md bg-zinc-100 group-hover:bg-zinc-200/70 text-[11px] font-medium text-zinc-600 flex-shrink-0 transition-colors duration-75">
                           Teste
+                        </span>
+                      )}
+                      {((c.metadata?.review?.tags as string[] | undefined) || []).slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="px-1.5 py-0.5 rounded-md border border-black/10 text-[11px] font-medium text-zinc-700 flex-shrink-0 max-w-28 truncate"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                      {c.metadata?.review?.rating === 'bad' && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-red-50 text-[11px] font-medium text-red-700 flex-shrink-0">
+                          Avaliada como ruim
                         </span>
                       )}
                     </div>

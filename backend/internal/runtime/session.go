@@ -500,6 +500,18 @@ func (rt *Runtime) RunSessionWithOptions(
 	if direction == "" {
 		direction = "web"
 	}
+	// Limites de chamadas do Agent (simultâneas / por dia). A telefonia já recusa no webhook com
+	// uma frase falada; esta checagem cobre o navegador e a corrida entre chamadas simultâneas.
+	if limitErr := rt.CheckCallLimits(ctx, orgID, agentID, cfg, isTest); limitErr != nil {
+		rt.Log.Info("call_rejected_by_limit", "agent_id", agentID, "reason", limitErr.Error())
+		if warm, ok, _ := rt.consumePrewarmedCall(ctx, opts.CallSid); ok && warm != nil {
+			warm.cleanup()
+		}
+		_ = sendJSON(serverMessage{Type: "error", Message: limitErr.Error()})
+		_ = tr.Close("limite de chamadas atingido")
+		return
+	}
+
 	conv, err := rt.Store.CreateConversation(ctx, orgID, agentID, versionID, isTest, cfg.Provider, cfg.Model, cfg, nil, direction, opts.FromNumber, opts.ToNumber)
 	if err != nil {
 		rt.Log.Error("create_conversation_error", "error", err)

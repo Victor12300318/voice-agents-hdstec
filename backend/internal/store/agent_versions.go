@@ -93,7 +93,16 @@ type ConversationFlowConfig struct {
 	VoicemailMessage string `json:"voicemail_message,omitempty"`
 }
 
+// CallLimitsConfig limita quantas chamadas reais (não de teste) o Agent atende. Zero = sem limite.
+type CallLimitsConfig struct {
+	ConcurrencyLimit int `json:"concurrency_limit,omitempty"` // chamadas ao mesmo tempo
+	DailyLimit       int `json:"daily_limit,omitempty"`       // chamadas por dia, no fuso do Agent
+	// Frase dita a quem liga quando o limite foi atingido (telefonia).
+	BusyMessage string `json:"busy_message,omitempty"`
+}
+
 type SystemToolsConfig struct {
+	CallLimits       *CallLimitsConfig           `json:"call_limits,omitempty"`
 	ConversationFlow *ConversationFlowConfig     `json:"conversation_flow,omitempty"`
 	TransferToNumber *TransferToNumberToolConfig `json:"transfer_to_number,omitempty"`
 	PostCall         *PostCallConfig             `json:"post_call,omitempty"`

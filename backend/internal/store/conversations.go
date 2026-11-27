@@ -97,6 +97,20 @@ func (s *Store) EndConversation(ctx context.Context, orgID, id, status, reason s
 	return err
 }
 
+// AgentCallCounts conta as Conversations reais (não de teste) de um Agent: as em andamento
+// iniciadas dentro de activeWindow (linhas mais antigas são sobras de reinício do servidor)
+// e as iniciadas desde dayStart.
+func (s *Store) AgentCallCounts(ctx context.Context, orgID, agentID string, activeWindow time.Duration, dayStart time.Time) (active, today int, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		SELECT
+			count(*) FILTER (WHERE status IN ('starting', 'active') AND started_at > now() - make_interval(secs => $3)),
+			count(*) FILTER (WHERE started_at >= $4)
+		FROM conversations
+		WHERE organization_id = $1 AND agent_id = $2 AND is_test = false`,
+		orgID, agentID, activeWindow.Seconds(), dayStart).Scan(&active, &today)
+	return active, today, err
+}
+
 func (s *Store) RecordEvent(ctx context.Context, orgID, convID, eventType string, payload any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {

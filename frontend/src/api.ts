@@ -362,7 +362,24 @@ export type ConversationFlowConfig = {
   voicemail_message?: string
 }
 
+// Revisão humana de uma conversa (conversation.metadata.review).
+export type ConversationReviewData = {
+  tags: string[]
+  rating: '' | 'good' | 'bad'
+  comment: string
+  updated_at?: string
+  updated_by?: string
+}
+
+// Limites de chamadas reais do agente; campo ausente = sem limite.
+export type CallLimitsConfig = {
+  concurrency_limit?: number
+  daily_limit?: number
+  busy_message?: string
+}
+
 export type SystemToolsConfig = {
+  call_limits?: CallLimitsConfig
   conversation_flow?: ConversationFlowConfig
   transfer_to_number?: TransferToNumberToolConfig
   post_call?: PostCallConfig

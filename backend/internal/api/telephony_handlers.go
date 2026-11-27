@@ -57,6 +57,13 @@ func (s *Server) handleJambonzWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	} else {
 		if s.Runtime != nil {
+			if limitErr := s.Runtime.CheckCallLimits(r.Context(), phone.OrganizationID, agent.ID, cfg, false); limitErr != nil {
+				s.Log.Info("jambonz_call_rejected_by_limit", "agent_id", agent.ID, "reason", limitErr.Error())
+				writeJSON(w, http.StatusOK, telephony.BuildRejectApp(runtime.BusyMessage(cfg)))
+				return
+			}
+		}
+		if s.Runtime != nil {
 			if prov, pErr := s.Voices.Get(cfg.Provider); pErr == nil {
 				s.Runtime.PrewarmCall(req.CallSid, phone.OrganizationID, agent.ID, req.From, req.To, cfg, prov)
 			} else {
@@ -198,6 +205,16 @@ func (s *Server) handleTwilioWebhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(twiml))
 		return
+	}
+	// Limite de chamadas do agente atingido: avisa quem ligou e desliga, sem abrir sessão de voz.
+	if s.Runtime != nil {
+		if limitErr := s.Runtime.CheckCallLimits(r.Context(), phone.OrganizationID, agent.ID, cfg, false); limitErr != nil {
+			s.Log.Info("twilio_call_rejected_by_limit", "agent_id", agent.ID, "reason", limitErr.Error())
+			w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(telephony.BuildTwilioRejectTwiML(runtime.BusyMessage(cfg))))
+			return
+		}
 	}
 	if s.Runtime != nil {
 		if prov, pErr := s.Voices.Get(cfg.Provider); pErr == nil {

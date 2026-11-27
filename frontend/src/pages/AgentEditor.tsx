@@ -13,6 +13,7 @@ import AgentVersioningPanel from '../components/AgentVersioningPanel'
 import PostCallPanel from '../components/PostCallPanel'
 import BrandLogo from '../components/BrandLogo'
 import ConversationFlowPanel from '../components/ConversationFlowPanel'
+import CallLimitsPanel from '../components/CallLimitsPanel'
 import { AnimatePresence, motion } from 'motion/react'
 import { haptic, springTabPill, transitionPage } from '../components/motion'
 import {
@@ -2081,9 +2082,17 @@ export default function AgentEditor() {
                   })
                 }
               />
+              <CallLimitsPanel
+                value={form.system_tools_config?.call_limits}
+                onChange={(limits) =>
+                  updateFormField({
+                    system_tools_config: { ...(form.system_tools_config || {}), call_limits: limits },
+                  })
+                }
+              />
               <div className="flex justify-end -mt-2">
                 <Button size="sm" type="button" disabled={saving} onClick={() => saveDraft()}>
-                  {saving ? 'Salvando…' : 'Salvar fluxo da conversa'}
+                  {saving ? 'Salvando…' : 'Salvar fluxo e limites'}
                 </Button>
               </div>
 

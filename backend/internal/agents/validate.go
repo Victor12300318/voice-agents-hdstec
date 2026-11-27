@@ -96,6 +96,18 @@ func ValidateDraft(u *store.AgentUpdate, reg *voice.Registry) []string {
 	errs = append(errs, validatePostCall(u.SystemToolsConfig.PostCall)...)
 	errs = append(errs, validateNumberTransfers(u.SystemToolsConfig.TransferToNumber)...)
 	errs = append(errs, validateConversationFlow(u.SystemToolsConfig.ConversationFlow)...)
+	if l := u.SystemToolsConfig.CallLimits; l != nil {
+		if l.ConcurrencyLimit < 0 || l.ConcurrencyLimit > 1000 {
+			add("Limites de chamadas: simultâneas deve ficar entre 1 e 1.000 (ou vazio para sem limite)")
+		}
+		if l.DailyLimit < 0 || l.DailyLimit > 1_000_000 {
+			add("Limites de chamadas: por dia deve ficar entre 1 e 1.000.000 (ou vazio para sem limite)")
+		}
+		l.BusyMessage = strings.TrimSpace(l.BusyMessage)
+		if utf8.RuneCountInString(l.BusyMessage) > 300 {
+			add("Limites de chamadas: mensagem de ocupado com até 300 caracteres")
+		}
+	}
 	return errs
 }
 

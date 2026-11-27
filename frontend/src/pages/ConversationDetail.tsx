@@ -25,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { api, type ConversationDetail, type PostCallAnalysis } from '../api'
+import ConversationReview from '../components/ConversationReview'
 
 type TimelineItem =
   | {
@@ -1030,6 +1031,25 @@ export default function ConversationDetailView({ id, onClose, position, onPrev, 
             {panelTab === 'geral' && (
               <>
                 <PanelSection title="Resumo">
+                  <div className="mb-3">
+                    <ConversationReview
+                      conversationId={c.id}
+                      value={c.metadata?.review}
+                      onSaved={(review) =>
+                        setDetail((prev) =>
+                          prev && prev.conversation.id === c.id
+                            ? {
+                                ...prev,
+                                conversation: {
+                                  ...prev.conversation,
+                                  metadata: { ...(prev.conversation.metadata || {}), review },
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                  </div>
                   {analysis?.transcript_summary ? (
                     <p className="text-[13px] text-zinc-800 leading-relaxed">
                       {analysis.transcript_summary}

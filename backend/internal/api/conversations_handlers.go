@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -188,6 +189,81 @@ func (s *Server) rerunConversationAnalysis(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"analysis": analysis})
+}
+
+// ConversationReview é a revisão humana de uma conversa: tags, avaliação e comentário.
+type ConversationReview struct {
+	Tags      []string `json:"tags"`
+	Rating    string   `json:"rating"` // "" | "good" | "bad"
+	Comment   string   `json:"comment"`
+	UpdatedAt string   `json:"updated_at,omitempty"`
+	UpdatedBy string   `json:"updated_by,omitempty"`
+}
+
+// normalizeReview limpa e valida a revisão; devolve a mensagem de erro para o usuário, se houver.
+func normalizeReview(in ConversationReview) (ConversationReview, string) {
+	out := ConversationReview{Tags: []string{}, Comment: strings.TrimSpace(in.Comment)}
+	switch in.Rating {
+	case "", "good", "bad":
+		out.Rating = in.Rating
+	default:
+		return out, "avaliação inválida: use good, bad ou vazio"
+	}
+	seen := map[string]bool{}
+	for _, t := range in.Tags {
+		t = strings.Join(strings.Fields(t), " ")
+		key := strings.ToLower(t)
+		if t == "" || seen[key] {
+			continue
+		}
+		if len([]rune(t)) > 40 {
+			return out, "cada tag pode ter até 40 caracteres"
+		}
+		seen[key] = true
+		out.Tags = append(out.Tags, t)
+	}
+	if len(out.Tags) > 10 {
+		return out, "use até 10 tags por conversa"
+	}
+	if len([]rune(out.Comment)) > 1000 {
+		return out, "o comentário pode ter até 1.000 caracteres"
+	}
+	return out, ""
+}
+
+// PUT /api/conversations/{id}/review — grava tags, avaliação e comentário da conversa.
+func (s *Server) saveConversationReview(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	var in ConversationReview
+	if !decode(w, r, &in) {
+		return
+	}
+	review, msg := normalizeReview(in)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	sess := auth.FromContext(r.Context())
+	review.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	review.UpdatedBy = sess.Email
+
+	raw, _ := json.Marshal(review)
+	tag, err := s.Store.Pool.Exec(r.Context(),
+		`UPDATE conversations SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('review', $3::jsonb)
+		 WHERE organization_id = $1 AND id = $2`, sess.OrganizationID, id, string(raw))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"review": review})
 }
 
 func (s *Server) getConversationAudio(w http.ResponseWriter, r *http.Request) {
