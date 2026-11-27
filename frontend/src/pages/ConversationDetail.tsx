@@ -18,7 +18,7 @@ import {
   ArrowRightLeft,
   ShieldAlert,
 } from 'lucide-react'
-import { api, type ConversationDetail } from '../api'
+import { api, type ConversationDetail, type PostCallAnalysis } from '../api'
 
 type TimelineItem =
   | {
@@ -92,6 +92,119 @@ function formatRelativeTime(startIso: string, currentIso: string): string {
   const mins = Math.floor(totalSecs / 60)
   const secs = String(totalSecs % 60).padStart(2, '0')
   return `${mins}:${secs}`
+}
+
+const RESULT_STYLES: Record<string, { label: string; cls: string }> = {
+  success: { label: 'Sucesso', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  failure: { label: 'Falha', cls: 'bg-red-50 text-red-700 border-red-200' },
+  unknown: { label: 'Desconhecido', cls: 'bg-zinc-100 text-zinc-600 border-zinc-200' },
+}
+
+function ResultBadge({ result }: { result?: string }) {
+  const style = RESULT_STYLES[result || 'unknown'] || RESULT_STYLES.unknown
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap ${style.cls}`}
+    >
+      {style.label}
+    </span>
+  )
+}
+
+function PostCallAnalysisCard({ analysis }: { analysis: PostCallAnalysis }) {
+  const criteria = Object.values(analysis.evaluation_criteria_results || {})
+  const collected = Object.values(analysis.data_collection_results || {})
+  const formatValue = (v: string | number | boolean | null | undefined) => {
+    if (v === null || v === undefined || v === '') return null
+    if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
+    return String(v)
+  }
+
+  return (
+    <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-zinc-100 pb-3">
+        <h3 className="text-xs font-semibold text-zinc-900 uppercase tracking-wider">
+          Análise pós-chamada
+        </h3>
+        <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+          <span>Resultado da chamada:</span>
+          <ResultBadge result={analysis.call_successful} />
+        </div>
+      </div>
+
+      {analysis.error && (
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-xs">
+          A análise automática não pôde ser concluída: {analysis.error}
+        </div>
+      )}
+
+      {analysis.transcript_summary && (
+        <div>
+          <span className="text-[11px] font-semibold text-zinc-500 block mb-1">Resumo</span>
+          <p className="text-xs text-zinc-800 leading-relaxed">{analysis.transcript_summary}</p>
+        </div>
+      )}
+
+      {criteria.length > 0 && (
+        <div>
+          <span className="text-[11px] font-semibold text-zinc-500 block mb-2">
+            Critérios de avaliação
+          </span>
+          <div className="space-y-2">
+            {criteria.map((r) => (
+              <div
+                key={r.criteria_id}
+                className="flex items-start justify-between gap-3 bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono text-xs font-semibold text-zinc-900 break-words">
+                    {r.criteria_id}
+                  </div>
+                  {r.rationale && (
+                    <p className="text-[11px] text-zinc-600 mt-1 leading-relaxed">{r.rationale}</p>
+                  )}
+                </div>
+                <ResultBadge result={r.result} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {collected.length > 0 && (
+        <div>
+          <span className="text-[11px] font-semibold text-zinc-500 block mb-2">Dados coletados</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {collected.map((r) => {
+              const shown = formatValue(r.value)
+              return (
+                <div
+                  key={r.data_collection_id}
+                  className="bg-zinc-50/80 border border-zinc-200/60 rounded-lg p-3"
+                  title={r.rationale || undefined}
+                >
+                  <div className="font-mono text-[11px] text-zinc-500 break-words">
+                    {r.data_collection_id}
+                  </div>
+                  <div
+                    className={`text-xs mt-1 break-words ${
+                      shown === null ? 'text-zinc-400 italic' : 'font-semibold text-zinc-900'
+                    }`}
+                  >
+                    {shown === null ? 'Não informado' : shown}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {analysis.model && (
+        <div className="text-[10px] text-zinc-400 font-mono">Modelo de análise: {analysis.model}</div>
+      )}
+    </div>
+  )
 }
 
 export default function ConversationDetailPage() {
@@ -475,6 +588,9 @@ export default function ConversationDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Análise pós-chamada (critérios de avaliação, coleta de dados e resumo) */}
+      {c.metadata?.analysis && <PostCallAnalysisCard analysis={c.metadata.analysis} />}
 
       {/* Audio Player Card */}
       <div className="bg-white border border-zinc-200/80 rounded-xl p-5 shadow-xs space-y-3">

@@ -297,7 +297,45 @@ export type GuardianJevConfig = {
   hallucination_threshold?: number
 }
 
+export type DataCollectionItem = {
+  identifier: string
+  type: 'string' | 'boolean' | 'integer' | 'number'
+  description: string
+  enum?: string[]
+}
+
+export type EvaluationCriterion = {
+  id: string
+  name: string
+  prompt: string
+}
+
+// Análise pós-chamada (padrão ElevenLabs: Data Collection, Success Evaluation e post-call webhook)
+export type PostCallConfig = {
+  data_collection?: DataCollectionItem[]
+  evaluation_criteria?: EvaluationCriterion[]
+  webhook_url?: string
+  webhook_secret?: string
+}
+
+export type PostCallAnalysis = {
+  evaluation_criteria_results?: Record<
+    string,
+    { criteria_id: string; result: 'success' | 'failure' | 'unknown'; rationale: string }
+  >
+  data_collection_results?: Record<
+    string,
+    { data_collection_id: string; value: string | number | boolean | null; rationale: string }
+  >
+  call_successful?: 'success' | 'failure' | 'unknown'
+  transcript_summary?: string
+  model?: string
+  error?: string
+  analyzed_at?: string
+}
+
 export type SystemToolsConfig = {
+  post_call?: PostCallConfig
   transfer_to_agent?: TransferToAgentToolConfig
   guardian_jev?: GuardianJevConfig
   delegation_model?: string

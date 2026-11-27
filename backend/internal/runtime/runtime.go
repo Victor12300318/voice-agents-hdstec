@@ -40,6 +40,7 @@ type Runtime struct {
 	Storage      *storage.Storage
 	HTTPClient   *http.Client
 	Guardian     *guardian.Evaluator
+	PostCall     *PostCallAnalyzer
 	Log          *slog.Logger
 	prefetchMu   sync.Mutex
 	prefetchByID map[string]*initiationPrefetchEntry

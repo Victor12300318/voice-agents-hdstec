@@ -28,6 +28,7 @@ type Config struct {
 	OpenRouterAPIKey  string
 	OpenRouterModel   string
 	TypeSafeAPIKey    string
+	AnalysisModel     string
 }
 
 func Load() (Config, error) {
@@ -53,6 +54,7 @@ func Load() (Config, error) {
 		OpenRouterAPIKey:  os.Getenv("OPENROUTER_API_KEY"),
 		OpenRouterModel:   env("OPENROUTER_MODEL", "typesafe/jev-router"),
 		TypeSafeAPIKey:    os.Getenv("TYPESAFE_API_KEY"),
+		AnalysisModel:     env("ANALYSIS_MODEL", "gemini-flash-lite-latest"),
 	}
 	if c.DatabaseURL == "" {
 		return c, fmt.Errorf("DATABASE_URL é obrigatório")

@@ -82,3 +82,45 @@ func TestValidateDraft(t *testing.T) {
 		t.Fatalf("esperava 7 erros, veio %d: %v", len(errs), errs)
 	}
 }
+
+func TestValidatePostCall(t *testing.T) {
+	if errs := validatePostCall(nil); len(errs) != 0 {
+		t.Fatalf("config ausente não deveria gerar erros: %v", errs)
+	}
+	ok := &store.PostCallConfig{
+		DataCollection: []store.DataCollectionItem{
+			{Identifier: " cpf ", Description: "CPF do cliente"},
+			{Identifier: "status", Type: "string", Description: "Desfecho", Enum: []string{" Retido ", "", "Cancelado"}},
+		},
+		EvaluationCriteria: []store.EvaluationCriterion{{ID: "confirmacao", Prompt: "Confirmou os dados."}},
+		WebhookURL:         " https://n8n.exemplo.com/webhook/x ",
+	}
+	if errs := validatePostCall(ok); len(errs) != 0 {
+		t.Fatalf("config válida gerou erros: %v", errs)
+	}
+	if ok.DataCollection[0].Identifier != "cpf" || ok.DataCollection[0].Type != "string" {
+		t.Errorf("item deveria ser normalizado: %#v", ok.DataCollection[0])
+	}
+	if len(ok.DataCollection[1].Enum) != 2 || ok.DataCollection[1].Enum[0] != "Retido" {
+		t.Errorf("enum deveria ser limpo: %#v", ok.DataCollection[1].Enum)
+	}
+	if ok.EvaluationCriteria[0].Name != "confirmacao" || ok.WebhookURL != "https://n8n.exemplo.com/webhook/x" {
+		t.Errorf("critério/URL deveriam ser normalizados: %#v %q", ok.EvaluationCriteria[0], ok.WebhookURL)
+	}
+
+	bad := &store.PostCallConfig{
+		DataCollection: []store.DataCollectionItem{
+			{Identifier: "cpf", Description: "x"},
+			{Identifier: "CPF", Description: "repetido"},
+			{Identifier: "", Description: "sem id"},
+			{Identifier: "idade", Type: "data", Description: "tipo inválido"},
+			{Identifier: "vazio"},
+			{Identifier: "n", Type: "integer", Description: "x", Enum: []string{"1"}},
+		},
+		EvaluationCriteria: []store.EvaluationCriterion{{ID: "a", Prompt: "x"}, {ID: "a", Prompt: "y"}, {ID: "b"}},
+		WebhookURL:         "ftp://x",
+	}
+	if errs := validatePostCall(bad); len(errs) != 8 {
+		t.Fatalf("esperava 8 erros, veio %d: %v", len(errs), errs)
+	}
+}

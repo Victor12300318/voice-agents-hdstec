@@ -93,6 +93,90 @@ func ValidateDraft(u *store.AgentUpdate, reg *voice.Registry) []string {
 			add("System Tool desconhecida: %s", t)
 		}
 	}
+	errs = append(errs, validatePostCall(u.SystemToolsConfig.PostCall)...)
+	return errs
+}
+
+var dataCollectionTypes = []string{"string", "boolean", "integer", "number"}
+
+// validatePostCall checa e normaliza a configuração de análise pós-chamada.
+func validatePostCall(pc *store.PostCallConfig) []string {
+	if pc == nil {
+		return nil
+	}
+	var errs []string
+	add := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
+
+	if len(pc.DataCollection) > 50 {
+		add("Coleta de dados: máx. 50 itens")
+	}
+	seen := map[string]bool{}
+	for i := range pc.DataCollection {
+		d := &pc.DataCollection[i]
+		d.Identifier = strings.TrimSpace(d.Identifier)
+		d.Description = strings.TrimSpace(d.Description)
+		if d.Type == "" {
+			d.Type = "string"
+		}
+		switch {
+		case d.Identifier == "" || utf8.RuneCountInString(d.Identifier) > 80:
+			add("Coleta de dados: identificador é obrigatório (máx. 80 caracteres)")
+		case seen[strings.ToLower(d.Identifier)]:
+			add("Coleta de dados: identificador %q repetido", d.Identifier)
+		}
+		seen[strings.ToLower(d.Identifier)] = true
+		if !contains(dataCollectionTypes, d.Type) {
+			add("Coleta de dados %q: tipo inválido %q", d.Identifier, d.Type)
+		}
+		if d.Description == "" {
+			add("Coleta de dados %q: descrição é obrigatória", d.Identifier)
+		} else if utf8.RuneCountInString(d.Description) > 4000 {
+			add("Coleta de dados %q: descrição com máx. 4.000 caracteres", d.Identifier)
+		}
+		cleanEnum := d.Enum[:0]
+		for _, e := range d.Enum {
+			if e = strings.TrimSpace(e); e != "" {
+				cleanEnum = append(cleanEnum, e)
+			}
+		}
+		d.Enum = cleanEnum
+		if len(d.Enum) > 0 && d.Type != "string" {
+			add("Coleta de dados %q: valores permitidos só se aplicam ao tipo string", d.Identifier)
+		}
+	}
+
+	if len(pc.EvaluationCriteria) > 30 {
+		add("Critérios de avaliação: máx. 30")
+	}
+	seenCrit := map[string]bool{}
+	for i := range pc.EvaluationCriteria {
+		c := &pc.EvaluationCriteria[i]
+		c.ID = strings.TrimSpace(c.ID)
+		c.Name = strings.TrimSpace(c.Name)
+		c.Prompt = strings.TrimSpace(c.Prompt)
+		if c.Name == "" {
+			c.Name = c.ID
+		}
+		switch {
+		case c.ID == "" || utf8.RuneCountInString(c.ID) > 80:
+			add("Critério de avaliação: id é obrigatório (máx. 80 caracteres)")
+		case seenCrit[strings.ToLower(c.ID)]:
+			add("Critério de avaliação: id %q repetido", c.ID)
+		}
+		seenCrit[strings.ToLower(c.ID)] = true
+		if c.Prompt == "" {
+			add("Critério de avaliação %q: descrição do critério é obrigatória", c.ID)
+		} else if utf8.RuneCountInString(c.Prompt) > 4000 {
+			add("Critério de avaliação %q: descrição com máx. 4.000 caracteres", c.ID)
+		}
+	}
+
+	pc.WebhookURL = strings.TrimSpace(pc.WebhookURL)
+	if pc.WebhookURL != "" {
+		if p, err := url.Parse(pc.WebhookURL); err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+			add("Webhook pós-chamada: URL http(s) inválida")
+		}
+	}
 	return errs
 }
 

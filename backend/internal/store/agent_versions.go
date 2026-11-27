@@ -37,7 +37,31 @@ type GuardianJevConfig struct {
 	HallucinationThreshold float64 `json:"hallucination_threshold,omitempty"`
 }
 
+// DataCollectionItem é um dado a extrair da transcrição ao fim da Conversation (padrão ElevenLabs Data Collection).
+type DataCollectionItem struct {
+	Identifier  string   `json:"identifier"`
+	Type        string   `json:"type"` // string | boolean | integer | number
+	Description string   `json:"description"`
+	Enum        []string `json:"enum,omitempty"`
+}
+
+// EvaluationCriterion é um critério de sucesso avaliado sobre a transcrição (padrão ElevenLabs Success Evaluation).
+type EvaluationCriterion struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Prompt string `json:"prompt"`
+}
+
+// PostCallConfig configura a análise pós-chamada e o webhook pós-chamada do Agent.
+type PostCallConfig struct {
+	DataCollection     []DataCollectionItem  `json:"data_collection,omitempty"`
+	EvaluationCriteria []EvaluationCriterion `json:"evaluation_criteria,omitempty"`
+	WebhookURL         string                `json:"webhook_url,omitempty"`
+	WebhookSecret      string                `json:"webhook_secret,omitempty"`
+}
+
 type SystemToolsConfig struct {
+	PostCall         *PostCallConfig            `json:"post_call,omitempty"`
 	TransferToAgent  *TransferToAgentToolConfig `json:"transfer_to_agent,omitempty"`
 	GuardianJev      *GuardianJevConfig         `json:"guardian_jev,omitempty"`
 	DelegationModel  string                     `json:"delegation_model,omitempty"`

@@ -612,6 +612,10 @@ func (rt *Runtime) RunSessionWithOptions(
 	}
 
 	cfg = ps.cfg
+	// A análise pós-chamada usa a configuração do Agent que iniciou a Conversation,
+	// mesmo que haja transferência para outro Agent no meio da chamada.
+	postCallCfg := cfg.SystemToolsConfig.PostCall
+	postCallAgentName := cfg.Name
 	if ps.prov != nil {
 		prov = ps.prov
 		cat = ps.cat
@@ -2225,6 +2229,9 @@ func (rt *Runtime) RunSessionWithOptions(
 
 	cancelSession()
 	finalCost := endCall(finalStatus, finalReason)
+	if postCallEnabled(postCallCfg) {
+		go rt.runPostCall(orgID, conv.ID, postCallAgentName, *postCallCfg)
+	}
 	_ = sendJSON(serverMessage{
 		Type:    "ended",
 		Reason:  finalReason,

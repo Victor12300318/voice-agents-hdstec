@@ -135,6 +135,11 @@ func serve(cfg config.Config, log *slog.Logger) error {
 			OpenRouterModel:  cfg.OpenRouterModel,
 			TypeSafeAPIKey:   cfg.TypeSafeAPIKey,
 		},
+		PostCall: &runtime.PostCallAnalyzer{
+			HTTPClient: &http.Client{Timeout: 90 * time.Second},
+			APIKey:     cfg.GeminiAPIKey,
+			Model:      cfg.AnalysisModel,
+		},
 		Log: log,
 	}
 

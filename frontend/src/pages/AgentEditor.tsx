@@ -10,6 +10,7 @@ import { RichPromptCard, SYSTEM_VARIABLES_CATALOG } from '../components/Variable
 import ElevenToolsPanel from '../components/ElevenToolsPanel'
 import ElevenToolDrawer, { type ToolCategory } from '../components/ElevenToolDrawer'
 import AgentVersioningPanel from '../components/AgentVersioningPanel'
+import PostCallPanel from '../components/PostCallPanel'
 import { AnimatePresence, motion } from 'motion/react'
 import { haptic, springTabPill, transitionPage } from '../components/motion'
 import {
@@ -60,6 +61,7 @@ import {
   Plus,
   Trash2,
   X,
+  ClipboardCheck,
 } from 'lucide-react'
 
 const FALLBACK_CATALOGS: ProviderCatalog[] = [
@@ -329,6 +331,7 @@ type ActiveSection =
   | 'versoes'
   | 'kb'
   | 'configuracoes'
+  | 'analise'
   | 'conversas'
   | 'analytics'
 
@@ -1115,6 +1118,7 @@ export default function AgentEditor() {
                 { key: 'versoes' as const, label: 'Controle de versão', icon: GitBranch },
                 { key: 'kb' as const, label: 'Base de conhecimento', icon: FolderOpen },
                 { key: 'tools' as const, label: 'Ferramentas', icon: Wrench },
+                { key: 'analise' as const, label: 'Análise', icon: ClipboardCheck },
                 { key: 'configuracoes' as const, label: 'Configurações', icon: Settings },
               ].map((item) => {
                 const Icon = item.icon
@@ -2042,6 +2046,24 @@ export default function AgentEditor() {
                 ))}
               </div>
             </div>
+          )}
+
+          {/* SEÇÃO: ANÁLISE PÓS-CHAMADA (critérios, coleta de dados e webhook) */}
+          {currentTab === 'analise' && (
+            <PostCallPanel
+              value={form.system_tools_config?.post_call}
+              saving={saving}
+              onChange={(postCall) =>
+                updateFormField({
+                  system_tools_config: { ...(form.system_tools_config || {}), post_call: postCall },
+                })
+              }
+              onSave={(postCall) =>
+                saveDraft({
+                  system_tools_config: { ...(form.system_tools_config || {}), post_call: postCall },
+                })
+              }
+            />
           )}
 
           {/* SEÇÃO: CONFIGURAÇÕES AVANÇADAS & TWILIO PERSONALIZATION WEBHOOK */}
