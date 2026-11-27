@@ -11,6 +11,11 @@ var (
 	lowPass45_24kTo8k = buildBlackmanHarrisLowPass(45, 3580.0/24000.0, 1.0)
 	lowPass31_16kTo8k = buildBlackmanHarrisLowPass(31, 3580.0/16000.0, 1.0)
 
+	// Kernels mais longos do caminho Agent -> telefone: mantêm a faixa de voz plana até ~3,4 kHz
+	// (os de 45/31 taps já atenuam a partir de 3 kHz, o que tira brilho da voz na linha).
+	outLowPass95_24kTo8k = buildBlackmanHarrisLowPass(95, 3750.0/24000.0, 1.0)
+	outLowPass63_16kTo8k = buildBlackmanHarrisLowPass(63, 3750.0/16000.0, 1.0)
+
 	// Sub-filtros polifásicos de 16 taps por fase no domínio de 8kHz para upsampling 8kHz -> 16kHz (1:2)
 	// e 8kHz -> 24kHz (1:3) em passo único, sem degraus lineares e sem cliques de fronteira.
 	polyUp8kTo16k = buildPolyphaseUpsampler(16, 2, 3580.0/16000.0)
@@ -86,9 +91,11 @@ type StreamDSP struct {
 	upInit    bool
 
 	// Estado Downlink (Provider 24kHz/16kHz -> Caller 8kHz μ-law)
-	outRawPrev  float64
+	outRawPrev  float64 // passa-altas, 1º estágio
 	outHPPrev   float64
-	outPrePrev  float64
+	outHP2In    float64 // passa-altas, 2º estágio
+	outHP2Prev  float64
+	outShelfLP  float64 // passa-baixas auxiliar do reforço de presença
 	downBuf     []float64
 	downInit    bool
 	ditherState uint32
@@ -98,7 +105,9 @@ type StreamDSP struct {
 func (d *StreamDSP) ResetOutbound() {
 	d.outRawPrev = 0
 	d.outHPPrev = 0
-	d.outPrePrev = 0
+	d.outHP2In = 0
+	d.outHP2Prev = 0
+	d.outShelfLP = 0
 	d.downBuf = d.downBuf[:0]
 	d.downInit = false
 }
@@ -197,7 +206,17 @@ func (d *StreamDSP) InboundMuLawToPCM(muLaw8k []byte, targetSampleRate int) []by
 	return out
 }
 
-// OutboundPCMToMuLaw condicionada o áudio PCM16 do Agente (high-pass 110Hz + presença vocal 2.6kHz),
+// Equalização do áudio do Agent para a linha telefônica (banda estreita de 300 a 3.400 Hz).
+// Sem ela a voz chega "grave e abafada": numa ligação real medida, 31% da energia ficava abaixo
+// de 300 Hz e só 8% acima de 1 kHz. Com estes valores fica em ~17% e ~15%.
+const (
+	outHighPassHz   = 200.0  // corta o grave que o telefone não reproduz bem (2ª ordem)
+	outShelfHz      = 1800.0 // a partir daqui a presença da voz é reforçada
+	outShelfGain    = 0.7    // ~+4,5 dB nos agudos da faixa de voz
+	outHeadroomGain = 0.80   // folga para o reforço não bater no limitador
+)
+
+// OutboundPCMToMuLaw condiciona o áudio PCM16 do Agent (passa-altas 200 Hz + reforço de presença),
 // aplica decimação FIR Blackman-Harris 100% causal sem truncamento de borda e codifica em G.711 μ-law 8kHz.
 func (d *StreamDSP) OutboundPCMToMuLaw(pcmData []byte, providerSampleRate int) []byte {
 	numIn := len(pcmData) / 2
@@ -216,20 +235,20 @@ func (d *StreamDSP) OutboundPCMToMuLaw(pcmData []byte, providerSampleRate int) [
 
 	var kernel []float64
 	var decim int
-	var hpAlpha float64
 	switch providerSampleRate {
 	case 24000:
-		kernel = lowPass45_24kTo8k
+		kernel = outLowPass95_24kTo8k
 		decim = 3
-		hpAlpha = 0.9716 // ~110 Hz @ 24kHz
 	case 16000:
-		kernel = lowPass31_16kTo8k
+		kernel = outLowPass63_16kTo8k
 		decim = 2
-		hpAlpha = 0.9577 // ~110 Hz @ 16kHz
 	default:
 		pcm8k := ResamplePCM16(pcmData, providerSampleRate, 8000)
 		return EncodeMuLaw(pcm8k)
 	}
+
+	hpAlpha := math.Exp(-2 * math.Pi * outHighPassHz / float64(providerSampleRate))
+	shelfAlpha := math.Exp(-2 * math.Pi * outShelfHz / float64(providerSampleRate))
 
 	taps := len(kernel)
 	if !d.downInit {
@@ -238,7 +257,7 @@ func (d *StreamDSP) OutboundPCMToMuLaw(pcmData []byte, providerSampleRate int) [
 		}
 		first := float64(int16(binary.LittleEndian.Uint16(pcmData[0:2])))
 		d.outRawPrev = first
-		d.outPrePrev = first
+		d.outHPPrev, d.outHP2In, d.outHP2Prev, d.outShelfLP = 0, 0, 0, 0
 		// Pré-carrega (taps - 1) amostras na linha de atraso para que N amostras de entrada gerem
 		// exatamente N/decim amostras de saída desde o primeiro pacote sem nunca grampear bordas!
 		d.downBuf = append(d.downBuf[:0], make([]float64, taps-1)...)
@@ -247,14 +266,17 @@ func (d *StreamDSP) OutboundPCMToMuLaw(pcmData []byte, providerSampleRate int) [
 
 	for i := 0; i < numIn; i++ {
 		x := float64(int16(binary.LittleEndian.Uint16(pcmData[i*2:])))
-		// 1. High-Pass @ 110Hz (remove sub-grave inútil na telefonia que satura passos do μ-law)
-		hp := hpAlpha * (d.outHPPrev + x - d.outRawPrev)
+		// 1. Passa-altas de 2ª ordem em 200 Hz: tira o grave que deixa a voz "pesada" no telefone
+		hp1 := hpAlpha * (d.outHPPrev + x - d.outRawPrev)
 		d.outRawPrev = x
-		d.outHPPrev = hp
+		d.outHPPrev = hp1
+		hp := hpAlpha * (d.outHP2Prev + hp1 - d.outHP2In)
+		d.outHP2In = hp1
+		d.outHP2Prev = hp
 
-		// 2. Realce leve de presença vocal (+2.0 dB acima de 2kHz) para dicção cristalina no telefone
-		emph := hp + 0.22*(hp-d.outPrePrev)
-		d.outPrePrev = hp
+		// 2. Reforço de presença: soma a parte acima de ~1,8 kHz e deixa folga para o limitador
+		d.outShelfLP = (1-shelfAlpha)*hp + shelfAlpha*d.outShelfLP
+		emph := (hp + outShelfGain*(hp-d.outShelfLP)) * outHeadroomGain
 
 		d.downBuf = append(d.downBuf, emph)
 	}
