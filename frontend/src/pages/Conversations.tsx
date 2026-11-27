@@ -47,10 +47,39 @@ function formatDuration(ms: number | null): string {
   return mins > 0 ? `${mins} min ${secs} s` : `${secs} s`
 }
 
+interface ConversationHistoryProps {
+  /** Mostra só as conversas deste agente (usado dentro do editor do agente). */
+  agentId?: string
+  title?: string
+  /** Conversa aberta no painel deslizante. */
+  openId?: string
+  onOpenChange: (id: string | null, opts?: { replace?: boolean }) => void
+}
+
+// Página do histórico: a conversa aberta fica na URL (/conversations/<id>).
 export default function Conversations() {
-  const { id: openId } = useParams<{ id: string }>()
+  const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  return (
+    <ConversationHistory
+      openId={id}
+      onOpenChange={(convId, opts) =>
+        navigate(convId ? `/conversations/${convId}` : '/conversations', { replace: opts?.replace })
+      }
+    />
+  )
+}
+
+export function ConversationHistory({
+  agentId,
+  title = 'Histórico de conversas',
+  openId,
+  onOpenChange,
+}: ConversationHistoryProps) {
   const reduceMotion = useReducedMotion()
+  const columns = agentId
+    ? ['Título', 'Data', 'Duração', 'Resultado']
+    : ['Agente', 'Título', 'Data', 'Duração', 'Resultado']
 
   const [conversations, setConversations] = useState<Conversation[] | null>(null)
   const [scope, setScope] = useState<Scope>('all')
@@ -65,7 +94,9 @@ export default function Conversations() {
   useEffect(() => {
     let cancelled = false
     const load = () =>
-      api<Conversation[]>('/api/conversations?include_test=true&limit=200')
+      api<Conversation[]>(
+        `/api/conversations?include_test=true&limit=200${agentId ? `&agent_id=${encodeURIComponent(agentId)}` : ''}`,
+      )
         .then((list) => {
           if (cancelled) return
           setConversations(list)
@@ -84,7 +115,7 @@ export default function Conversations() {
       cancelled = true
       clearInterval(timer)
     }
-  }, [])
+  }, [agentId])
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -118,8 +149,8 @@ export default function Conversations() {
   )
 
   const openIndex = openId ? filtered.findIndex((c) => c.id === openId) : -1
-  const close = () => navigate('/conversations')
-  const goTo = (index: number) => navigate(`/conversations/${filtered[index].id}`, { replace: true })
+  const close = () => onOpenChange(null)
+  const goTo = (index: number) => onOpenChange(filtered[index].id, { replace: true })
 
   // Painel aberto: Esc fecha, a página por baixo não rola e o foco entra no painel.
   useEffect(() => {
@@ -143,7 +174,7 @@ export default function Conversations() {
       window.open(`/conversations/${c.id}`, '_blank', 'noopener')
       return
     }
-    navigate(`/conversations/${c.id}`)
+    onOpenChange(c.id)
   }
 
   const counts = useMemo(() => {
@@ -157,9 +188,7 @@ export default function Conversations() {
 
   return (
     <div className="max-w-[1040px] mx-auto pt-6">
-      <h1 className="text-2xl leading-[30px] font-normal tracking-[-0.15px] text-zinc-950">
-        Histórico de conversas
-      </h1>
+      <h1 className="text-2xl leading-[30px] font-normal tracking-[-0.15px] text-zinc-950">{title}</h1>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="Tipo de conversa" className="inline-flex p-1 rounded-[10px] bg-zinc-100">
@@ -194,19 +223,21 @@ export default function Conversations() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={agentFilter}
-            onChange={(e) => setAgentFilter(e.target.value)}
-            aria-label="Filtrar por agente"
-            className={`${filterCls} ${agentFilter ? 'text-zinc-950' : 'text-zinc-600'}`}
-          >
-            <option value="">Todos os agentes</option>
-            {agentNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+          {!agentId && (
+            <select
+              value={agentFilter}
+              onChange={(e) => setAgentFilter(e.target.value)}
+              aria-label="Filtrar por agente"
+              className={`${filterCls} ${agentFilter ? 'text-zinc-950' : 'text-zinc-600'}`}
+            >
+              <option value="">Todos os agentes</option>
+              {agentNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={resultFilter}
             onChange={(e) => setResultFilter(e.target.value)}
@@ -267,12 +298,12 @@ export default function Conversations() {
         <table className="w-full text-sm text-left border-separate border-spacing-0">
           <thead>
             <tr className="text-zinc-500">
-              {['Agente', 'Título', 'Data', 'Duração', 'Resultado'].map((h, i) => (
+              {columns.map((h, i) => (
                 <th
                   key={h}
                   scope="col"
                   className={`relative h-10 px-2.5 font-normal border-b border-black/[0.075] whitespace-nowrap ${
-                    i === 3 ? 'text-right' : ''
+                    h === 'Duração' ? 'text-right' : ''
                   } ${
                     i > 0
                       ? 'before:absolute before:left-0 before:top-3 before:h-4 before:w-px before:bg-black/[0.075]'
@@ -286,13 +317,13 @@ export default function Conversations() {
           </thead>
           <tbody>
             <tr aria-hidden="true">
-              <td colSpan={5} className="h-3" />
+              <td colSpan={columns.length} className="h-3" />
             </tr>
             {conversations === null &&
               !errorMsg &&
               Array.from({ length: 8 }).map((_, i) => (
                 <tr key={i} aria-hidden="true">
-                  {[28, 52, 24, 14, 20].map((w, j) => (
+                  {[28, 52, 24, 14, 20].slice(agentId ? 1 : 0).map((w, j) => (
                     <td key={j} className="h-12 px-2.5">
                       <div className="h-4 rounded-md bg-zinc-100 animate-pulse" style={{ width: `${w + ((i * 7 + j * 5) % 24)}%` }} />
                     </td>
@@ -302,9 +333,11 @@ export default function Conversations() {
 
             {conversations !== null && filtered.length === 0 && (
               <tr>
-                <td colSpan={5} className="py-16 text-center text-zinc-500">
+                <td colSpan={columns.length} className="py-16 text-center text-zinc-500">
                   {conversations.length === 0
-                    ? 'Ainda não há conversas. Teste um agente ou ligue para um número conectado para ver a primeira aqui.'
+                    ? agentId
+                      ? 'Este agente ainda não tem conversas. Use a Pré-visualização ou ligue para o número dele para ver a primeira aqui.'
+                      : 'Ainda não há conversas. Teste um agente ou ligue para um número conectado para ver a primeira aqui.'
                     : 'Nenhuma conversa corresponde à busca.'}
                 </td>
               </tr>
@@ -332,10 +365,12 @@ export default function Conversations() {
                   }}
                   className="group cursor-pointer focus:outline-none"
                 >
-                  <td className={`${cell} rounded-l-lg text-zinc-950 whitespace-nowrap`}>
-                    {c.agent_name || 'Agente'}
-                  </td>
-                  <td className={`${cell} max-w-0 w-[42%]`}>
+                  {!agentId && (
+                    <td className={`${cell} rounded-l-lg text-zinc-950 whitespace-nowrap`}>
+                      {c.agent_name || 'Agente'}
+                    </td>
+                  )}
+                  <td className={`${cell} max-w-0 ${agentId ? 'rounded-l-lg w-[52%]' : 'w-[42%]'}`}>
                     <div className="flex items-center gap-2 min-w-0">
                       <span className={`truncate ${title ? 'text-zinc-950' : 'text-zinc-500'}`}>
                         {title || 'Conversa sem título'}

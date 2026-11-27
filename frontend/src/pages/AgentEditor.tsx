@@ -14,6 +14,7 @@ import PostCallPanel from '../components/PostCallPanel'
 import BrandLogo from '../components/BrandLogo'
 import ConversationFlowPanel from '../components/ConversationFlowPanel'
 import CallLimitsPanel from '../components/CallLimitsPanel'
+import { ConversationHistory } from './Conversations'
 import { AnimatePresence, motion } from 'motion/react'
 import { haptic, springTabPill, transitionPage } from '../components/motion'
 import {
@@ -350,6 +351,7 @@ export default function AgentEditor() {
   const [availableTools, setAvailableTools] = useState<ToolWithStats[]>([])
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
   const [agentConversations, setAgentConversations] = useState<Conversation[]>([])
+  const [openConversationId, setOpenConversationId] = useState<string | null>(null)
   const [versionsList, setVersionsList] = useState<AgentVersionSummary[]>([])
   const [activeBranchId, setActiveBranchId] = useState<string>('Main')
   const [viewingVersionId, setViewingVersionId] = useState<string | null>(null)
@@ -2324,40 +2326,13 @@ export default function AgentEditor() {
 
           {/* SEÇÃO: CONVERSAS */}
           {currentTab === 'conversas' && (
-            <div className="max-w-5xl mx-auto px-6 sm:px-10 py-8 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold text-zinc-900">Conversas de {form.name}</h2>
-                <Link to="/conversations" className="text-xs text-zinc-600 hover:text-zinc-900">
-                  Ver todas da Organização →
-                </Link>
-              </div>
-
-              <div className="bg-white border border-zinc-200 rounded-2xl divide-y divide-zinc-100 text-xs">
-                {agentConversations.length === 0 ? (
-                  <div className="p-10 text-center text-zinc-400">
-                    Nenhuma conversa registrada ainda para este agente.
-                  </div>
-                ) : (
-                  agentConversations.map((c) => (
-                    <div key={c.id} className="p-4 flex items-center justify-between">
-                      <div>
-                        <span className="font-semibold text-zinc-900">
-                          {new Date(c.started_at).toLocaleString('pt-BR')}
-                        </span>
-                        <span className="ml-3 text-zinc-400 font-mono">
-                          {c.duration_ms ? `${Math.round(c.duration_ms / 1000)}s` : '0s'}
-                        </span>
-                      </div>
-                      <Link
-                        to={`/conversations/${c.id}`}
-                        className="px-3 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-medium"
-                      >
-                        Inspecionar →
-                      </Link>
-                    </div>
-                  ))
-                )}
-              </div>
+            <div className="px-6 sm:px-8 pb-10">
+              <ConversationHistory
+                agentId={id}
+                title={`Conversas de ${form.name}`}
+                openId={openConversationId || undefined}
+                onOpenChange={(convId) => setOpenConversationId(convId)}
+              />
             </div>
           )}
 

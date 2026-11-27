@@ -63,7 +63,7 @@ func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
 		Scan(&metrics.AvgLatencyMS)
 
 	// 4. Últimas conversas
-	list, _ := s.queryConversations(ctx, orgID, true, 20)
+	list, _ := s.queryConversations(ctx, orgID, true, 20, "")
 	metrics.RecentConversations = list
 
 	writeJSON(w, http.StatusOK, metrics)
@@ -77,7 +77,12 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 		limit = 100
 	}
 
-	list, err := s.queryConversations(r.Context(), orgID, includeTest, limit)
+	// agent_id opcional: histórico de um único agente (aba Conversas do editor do agente).
+	agentID := r.URL.Query().Get("agent_id")
+	if !isUUID(agentID) {
+		agentID = ""
+	}
+	list, err := s.queryConversations(r.Context(), orgID, includeTest, limit, agentID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -85,7 +90,7 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) queryConversations(ctx context.Context, orgID string, includeTest bool, limit int) ([]ConversationListItem, error) {
+func (s *Server) queryConversations(ctx context.Context, orgID string, includeTest bool, limit int, agentID string) ([]ConversationListItem, error) {
 	query := `
 		SELECT c.id, c.organization_id, c.agent_id, c.agent_version_id, c.is_test, c.session_id, c.provider, c.model,
 		       c.status, c.ended_reason, c.started_at, c.ended_at, c.duration_ms, c.config_snapshot, c.variables, c.metadata, c.recording_key,
@@ -93,13 +98,13 @@ func (s *Server) queryConversations(ctx context.Context, orgID string, includeTe
 		       coalesce(a.name, 'Agente Excluído') as agent_name
 		FROM conversations c
 		LEFT JOIN agents a ON a.id = c.agent_id
-		WHERE c.organization_id = $1 `
+		WHERE c.organization_id = $1 AND ($3::text = '' OR c.agent_id::text = $3::text) `
 	if !includeTest {
 		query += `AND c.is_test = false `
 	}
 	query += `ORDER BY c.started_at DESC LIMIT $2`
 
-	rows, err := s.Store.Pool.Query(ctx, query, orgID, limit)
+	rows, err := s.Store.Pool.Query(ctx, query, orgID, limit, agentID)
 	if err != nil {
 		return nil, err
 	}
