@@ -65,7 +65,8 @@ type PostCallAnalysis struct {
 	DataCollectionResults     map[string]DataCollectionResult `json:"data_collection_results"`
 	CallSuccessful            string                          `json:"call_successful"` // success | failure | unknown
 	TranscriptSummary         string                          `json:"transcript_summary"`
-	Model                     string                          `json:"model,omitempty"`
+	CallSummaryTitle          string                          `json:"call_summary_title"`
+	Model                    string                          `json:"model,omitempty"`
 	Error                     string                          `json:"error,omitempty"`
 	AnalyzedAt                string                          `json:"analyzed_at,omitempty"`
 }
@@ -149,6 +150,7 @@ func buildAnalysisPrompt(pc store.PostCallConfig, turns []PostCallTurn) string {
 	var sb strings.Builder
 	sb.WriteString("Você é um analista de qualidade de atendimentos por voz. Analise a transcrição abaixo, entre um Agente de IA e um Cliente, e responda SOMENTE com um objeto JSON válido, sem markdown.\n\n")
 	sb.WriteString("Formato exato da resposta:\n{\n")
+	sb.WriteString(`  "call_summary_title": "título de 2 a 5 palavras com o assunto da conversa, no idioma da conversa, sem ponto final",` + "\n")
 	sb.WriteString(`  "transcript_summary": "resumo objetivo da conversa em 2 a 4 frases, no idioma da conversa",` + "\n")
 	sb.WriteString(`  "call_successful": "success" | "failure" | "unknown",` + "\n")
 	sb.WriteString(`  "evaluation_criteria_results": { "<id do critério>": { "result": "success" | "failure" | "unknown", "rationale": "justificativa curta" } },` + "\n")
@@ -193,6 +195,7 @@ func buildAnalysisPrompt(pc store.PostCallConfig, turns []PostCallTurn) string {
 }
 
 type rawAnalysis struct {
+	CallSummaryTitle          string `json:"call_summary_title"`
 	TranscriptSummary         string `json:"transcript_summary"`
 	CallSuccessful            string `json:"call_successful"`
 	EvaluationCriteriaResults map[string]struct {
@@ -276,6 +279,16 @@ func coerceCollectedValue(item store.DataCollectionItem, v any) any {
 	}
 }
 
+// cleanCallTitle limita o título gerado a uma linha curta, sem aspas nem ponto final.
+func cleanCallTitle(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Trim(s, "\"'“”. ")
+	if r := []rune(s); len(r) > 60 {
+		s = strings.TrimSpace(string(r[:60]))
+	}
+	return s
+}
+
 // parseAnalysis valida a resposta do modelo e garante uma entrada por critério/dado configurado.
 func parseAnalysis(pc store.PostCallConfig, modelText string) (PostCallAnalysis, error) {
 	text := strings.TrimSpace(modelText)
@@ -294,6 +307,7 @@ func parseAnalysis(pc store.PostCallConfig, modelText string) (PostCallAnalysis,
 		EvaluationCriteriaResults: map[string]EvaluationResult{},
 		DataCollectionResults:     map[string]DataCollectionResult{},
 		TranscriptSummary:         strings.TrimSpace(raw.TranscriptSummary),
+		CallSummaryTitle:          cleanCallTitle(raw.CallSummaryTitle),
 	}
 	successes, failures := 0, 0
 	for _, c := range pc.EvaluationCriteria {

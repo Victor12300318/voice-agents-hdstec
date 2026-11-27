@@ -1,221 +1,357 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { MessageSquare, Search, Clock, Bot, ArrowRight } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useNavigate, useParams } from 'react-router-dom'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { Globe, Phone, Search } from 'lucide-react'
 import { api, type Conversation } from '../api'
+import ConversationDetailView from './ConversationDetail'
+
+type Scope = 'all' | 'production' | 'test'
+
+const SCOPES: { key: Scope; label: string }[] = [
+  { key: 'all', label: 'Todas' },
+  { key: 'production', label: 'Produção' },
+  { key: 'test', label: 'Testes' },
+]
+
+const RESULT_BADGES: Record<string, { label: string; cls: string }> = {
+  success: { label: 'Bem-sucedida', cls: 'bg-emerald-50 text-emerald-700' },
+  failure: { label: 'Malsucedida', cls: 'bg-red-50 text-red-700' },
+  unknown: { label: 'Desconhecido', cls: 'bg-zinc-100 text-zinc-600' },
+}
+
+const relativeFormat = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'always' })
+
+// Conversas recentes aparecem como "há 3 minutos"; as mais antigas, com data e hora.
+function formatWhen(iso: string, now: number): string {
+  const then = new Date(iso).getTime()
+  const diffSecs = Math.round((now - then) / 1000)
+  if (diffSecs >= 0 && diffSecs < 60) return relativeFormat.format(-Math.max(1, diffSecs), 'second')
+  if (diffSecs >= 60 && diffSecs < 3600) return relativeFormat.format(-Math.floor(diffSecs / 60), 'minute')
+  if (diffSecs >= 3600 && diffSecs < 6 * 3600) return relativeFormat.format(-Math.floor(diffSecs / 3600), 'hour')
+  return new Date(iso).toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function formatDuration(ms: number | null): string {
+  const total = Math.round((ms || 0) / 1000)
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  return mins > 0 ? `${mins} min ${secs} s` : `${secs} s`
+}
 
 export default function Conversations() {
-  const [conversations, setConversations] = useState<Conversation[]>([])
-  const [includeTest, setIncludeTest] = useState(true)
+  const { id: openId } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const reduceMotion = useReducedMotion()
+
+  const [conversations, setConversations] = useState<Conversation[] | null>(null)
+  const [scope, setScope] = useState<Scope>('all')
   const [search, setSearch] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
-
-  const load = () => {
-    api<Conversation[]>(`/api/conversations?include_test=${includeTest}&limit=100`)
-      .then(setConversations)
-      .catch((e) => setErrorMsg(e.message))
-  }
+  const [now, setNow] = useState(() => Date.now())
+  const sheetRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    let cancelled = false
+    const load = () =>
+      api<Conversation[]>('/api/conversations?include_test=true&limit=200')
+        .then((list) => {
+          if (cancelled) return
+          setConversations(list)
+          setErrorMsg('')
+          setNow(Date.now())
+        })
+        .catch((e) => {
+          if (!cancelled) setErrorMsg(e.message)
+        })
     load()
-  }, [includeTest])
-
-  const formatDuration = (ms: number | null) => {
-    if (!ms) return '0s'
-    const totalSecs = Math.round(ms / 1000)
-    const mins = Math.floor(totalSecs / 60)
-    const secs = totalSecs % 60
-    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`
-  }
-
-  const formatReason = (reason: string) => {
-    switch (reason) {
-      case 'caller_hangup':
-        return 'Caller desligou'
-      case 'agent_ended':
-        return 'Agente encerrou'
-      case 'provider_error':
-        return 'Erro no provedor'
-      case 'initiation_failed':
-        return 'Falha no webhook'
-      case 'max_duration':
-        return 'Duração máxima'
-      default:
-        return reason || 'Concluída'
+    // A análise pós-chamada chega alguns segundos depois do fim da conversa: recarrega em segundo plano.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, 20000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
     }
+  }, [])
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return (conversations || []).filter((c) => {
+      if (scope === 'production' && c.is_test) return false
+      if (scope === 'test' && !c.is_test) return false
+      if (!term) return true
+      const title: string = c.metadata?.analysis?.call_summary_title || ''
+      return [title, c.agent_name || '', c.from_number || '', c.id, c.model].some((v) =>
+        v.toLowerCase().includes(term),
+      )
+    })
+  }, [conversations, scope, search])
+
+  const openIndex = openId ? filtered.findIndex((c) => c.id === openId) : -1
+  const close = () => navigate('/conversations')
+  const goTo = (index: number) => navigate(`/conversations/${filtered[index].id}`, { replace: true })
+
+  // Painel aberto: Esc fecha, a página por baixo não rola e o foco entra no painel.
+  useEffect(() => {
+    if (!openId) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    document.addEventListener('keydown', onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    sheetRef.current?.focus()
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(openId)])
+
+  const openRow = (e: React.MouseEvent | React.KeyboardEvent, c: Conversation) => {
+    if ('ctrlKey' in e && (e.ctrlKey || e.metaKey)) {
+      window.open(`/conversations/${c.id}`, '_blank', 'noopener')
+      return
+    }
+    navigate(`/conversations/${c.id}`)
   }
 
-  const filtered = conversations.filter(
-    (c) =>
-      !search ||
-      (c.agent_name && c.agent_name.toLowerCase().includes(search.toLowerCase())) ||
-      c.id.toLowerCase().includes(search.toLowerCase()) ||
-      c.provider.toLowerCase().includes(search.toLowerCase())
-  )
+  const counts = useMemo(() => {
+    const list = conversations || []
+    return {
+      all: list.length,
+      production: list.filter((c) => !c.is_test).length,
+      test: list.filter((c) => c.is_test).length,
+    }
+  }, [conversations])
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-zinc-200/80 pb-5">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 flex items-center gap-2">
-            <MessageSquare className="w-6 h-6 text-zinc-700" />
-            Histórico de Conversas
-          </h1>
-          <p className="text-sm text-zinc-500 mt-1">
-            Todas as sessões de voz registradas com transcrições, áudio PCM gravado e logs técnicos de execução.
-          </p>
-        </div>
+    <div className="max-w-[1040px] mx-auto pt-6">
+      <h1 className="text-2xl leading-[30px] font-normal tracking-[-0.15px] text-zinc-950">
+        Histórico de conversas
+      </h1>
 
-        <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700 bg-white px-3 py-2 border border-zinc-200 rounded-lg cursor-pointer shadow-2xs">
-          <input
-            type="checkbox"
-            checked={includeTest}
-            onChange={(e) => setIncludeTest(e.target.checked)}
-            className="rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900"
-          />
-          <span>Incluir Testes de Draft</span>
-        </label>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label="Tipo de conversa" className="inline-flex p-1 rounded-[10px] bg-zinc-100">
+          {SCOPES.map((s) => {
+            const selected = scope === s.key
+            return (
+              <button
+                key={s.key}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setScope(s.key)}
+                className={`relative h-7 px-3 rounded-[7px] text-sm font-medium transition-colors duration-75 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/25 ${
+                  selected ? 'text-zinc-950' : 'text-zinc-500 hover:text-zinc-900'
+                }`}
+              >
+                {selected && (
+                  <motion.span
+                    layoutId="conversations-scope-pill"
+                    transition={reduceMotion ? { duration: 0 } : { type: 'tween', duration: 0.15, ease: [0.4, 0, 0.2, 1] }}
+                    className="absolute inset-0 rounded-[7px] bg-white border border-black/[0.075] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative">
+                  {s.label}
+                  <span className="ml-1.5 text-zinc-400 font-normal tabular-nums">{counts[s.key]}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      {/* Search & Stats */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-          <input
-            type="text"
-            placeholder="Buscar por agente, ID ou provedor..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-white border border-zinc-200 rounded-lg text-sm text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
-          />
-        </div>
-        <span className="text-xs text-zinc-500">
-          {filtered.length} {filtered.length === 1 ? 'conversa' : 'conversas'}
-        </span>
-      </div>
+      <label className="mt-4 flex items-center gap-2.5 h-10 px-3.5 rounded-xl border border-black/10 bg-white transition-colors duration-75 focus-within:border-zinc-400">
+        <Search className="w-4 h-4 text-zinc-400 flex-shrink-0" />
+        <span className="sr-only">Buscar conversas</span>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Buscar por título, agente, telefone ou ID…"
+          className="flex-1 min-w-0 bg-transparent text-sm text-zinc-950 placeholder:text-zinc-400 focus:outline-none"
+        />
+      </label>
 
       {errorMsg && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-xs">
-          {errorMsg}
-        </div>
+        <p className="mt-4 px-3 py-2.5 rounded-xl bg-red-50 text-sm text-red-700">
+          Não foi possível carregar as conversas: {errorMsg}
+        </p>
       )}
 
-      {/* Table */}
-      <div className="bg-white border border-zinc-200/80 rounded-xl overflow-hidden shadow-xs">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-zinc-50/70 border-b border-zinc-200 text-zinc-600 font-semibold uppercase tracking-wider text-[11px]">
-            <tr>
-              <th className="px-5 py-3">Status</th>
-              <th className="px-5 py-3">Agente</th>
-              <th className="px-5 py-3">Provedor / Modelo</th>
-              <th className="px-5 py-3">Tipo</th>
-              <th className="px-5 py-3">Duração</th>
-              <th className="px-5 py-3">Custo Estimado</th>
-              <th className="px-5 py-3">Desfecho</th>
-              <th className="px-5 py-3">Data / Hora</th>
-              <th className="px-5 py-3 text-right"></th>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full text-sm text-left border-separate border-spacing-0">
+          <thead>
+            <tr className="text-zinc-500">
+              {['Agente', 'Título', 'Data', 'Duração', 'Resultado'].map((h, i) => (
+                <th
+                  key={h}
+                  scope="col"
+                  className={`relative h-10 px-2.5 font-normal border-b border-black/[0.075] whitespace-nowrap ${
+                    i === 3 ? 'text-right' : ''
+                  } ${
+                    i > 0
+                      ? 'before:absolute before:left-0 before:top-3 before:h-4 before:w-px before:bg-black/[0.075]'
+                      : ''
+                  }`}
+                >
+                  {h}
+                </th>
+              ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100">
-            {filtered.length === 0 ? (
+          <tbody>
+            <tr aria-hidden="true">
+              <td colSpan={5} className="h-3" />
+            </tr>
+            {conversations === null &&
+              !errorMsg &&
+              Array.from({ length: 8 }).map((_, i) => (
+                <tr key={i} aria-hidden="true">
+                  {[28, 52, 24, 14, 20].map((w, j) => (
+                    <td key={j} className="h-12 px-2.5">
+                      <div className="h-4 rounded-md bg-zinc-100 animate-pulse" style={{ width: `${w + ((i * 7 + j * 5) % 24)}%` }} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+
+            {conversations !== null && filtered.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-5 py-10 text-center text-zinc-400">
-                  Nenhuma conversa encontrada.
+                <td colSpan={5} className="py-16 text-center text-zinc-500">
+                  {conversations.length === 0
+                    ? 'Ainda não há conversas. Teste um agente ou ligue para um número conectado para ver a primeira aqui.'
+                    : 'Nenhuma conversa corresponde à busca.'}
                 </td>
               </tr>
-            ) : (
-              filtered.map((c) => (
-                <tr key={c.id} className="hover:bg-zinc-50/50 transition-colors">
-                  <td className="px-5 py-3.5">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                        c.status === 'completed'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : c.status === 'failed'
-                          ? 'bg-red-50 text-red-700 border border-red-200'
-                          : 'bg-zinc-100 text-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          c.status === 'completed'
-                            ? 'bg-emerald-500'
-                            : c.status === 'failed'
-                            ? 'bg-red-500'
-                            : 'bg-zinc-400'
-                        }`}
-                      />
-                      {c.status === 'completed' ? 'Concluída' : c.status}
-                    </span>
-                  </td>
+            )}
 
-                  <td className="px-5 py-3.5 font-medium text-zinc-900">
-                    <div className="flex items-center gap-1.5">
-                      <Bot className="w-3.5 h-3.5 text-zinc-400" />
-                      {c.agent_name || 'Agente'}
-                    </div>
+            {filtered.map((c) => {
+              const analysis = c.metadata?.analysis
+              const title: string = analysis?.call_summary_title || ''
+              const isPhone = c.direction === 'inbound' || c.direction === 'outbound'
+              const result = analysis?.call_successful as string | undefined
+              const badge = result ? RESULT_BADGES[result] || RESULT_BADGES.unknown : null
+              const isOpen = c.id === openId
+              const cell = `h-12 px-2.5 transition-colors duration-75 ${
+                isOpen ? 'bg-zinc-100' : 'group-hover:bg-zinc-100/70 group-focus-visible:bg-zinc-100/70'
+              }`
+              return (
+                <tr
+                  key={c.id}
+                  tabIndex={0}
+                  role="link"
+                  aria-label={`Abrir conversa ${title || 'sem título'} com ${c.agent_name || 'agente'}`}
+                  onClick={(e) => openRow(e, c)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') openRow(e, c)
+                  }}
+                  className="group cursor-pointer focus:outline-none"
+                >
+                  <td className={`${cell} rounded-l-lg text-zinc-950 whitespace-nowrap`}>
+                    {c.agent_name || 'Agente'}
                   </td>
-
-                  <td className="px-5 py-3.5 text-zinc-600 font-mono text-[11px]">
-                    <span className="uppercase font-semibold text-zinc-800">{c.provider}</span> • {c.model}
-                  </td>
-
-                  <td className="px-5 py-3.5">
-                    <div className="flex flex-col gap-1 items-start">
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded font-mono font-medium ${
-                          c.direction === 'inbound'
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                            : c.is_test
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : 'bg-zinc-100 text-zinc-700'
-                        }`}
-                      >
-                        {c.direction === 'inbound' ? 'SIP Inbound' : c.is_test ? 'Draft Test' : 'Web Console'}
+                  <td className={`${cell} max-w-0 w-[42%]`}>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`truncate ${title ? 'text-zinc-950' : 'text-zinc-500'}`}>
+                        {title || 'Conversa sem título'}
                       </span>
-                      {c.from_number && (
-                        <span className="text-[10px] font-mono text-zinc-500" title={`Para: ${c.to_number || 'DID'}`}>
-                          {c.from_number}
+                      {c.is_test && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-zinc-100 group-hover:bg-zinc-200/70 text-[11px] font-medium text-zinc-600 flex-shrink-0 transition-colors duration-75">
+                          Teste
                         </span>
                       )}
                     </div>
                   </td>
-
-                  <td className="px-5 py-3.5 font-mono text-zinc-700 flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-zinc-400" />
+                  <td className={`${cell} text-zinc-950 whitespace-nowrap`}>
+                    <span className="inline-flex items-center gap-2" title={new Date(c.started_at).toLocaleString('pt-BR')}>
+                      {isPhone ? (
+                        <Phone className="w-3.5 h-3.5 text-zinc-400" aria-label="Telefone" />
+                      ) : (
+                        <Globe className="w-3.5 h-3.5 text-zinc-400" aria-label="Navegador" />
+                      )}
+                      {formatWhen(c.started_at, now)}
+                    </span>
+                  </td>
+                  <td className={`${cell} text-zinc-950 text-right tabular-nums whitespace-nowrap`}>
                     {formatDuration(c.duration_ms)}
                   </td>
-
-                  <td className="px-5 py-3.5">
-                    <span className="font-mono text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      ${(c.cost_usd || 0).toFixed(4)}
-                    </span>
-                    <span className="text-[10px] text-zinc-400 block mt-0.5">
-                      R$ {(c.cost_brl || 0).toFixed(2)}
-                    </span>
-                  </td>
-
-                  <td className="px-5 py-3.5 text-zinc-500">{formatReason(c.ended_reason)}</td>
-
-                  <td className="px-5 py-3.5 text-zinc-500 text-[11px]">
-                    {new Date(c.started_at).toLocaleString('pt-BR')}
-                  </td>
-
-                  <td className="px-5 py-3.5 text-right">
-                    <Link
-                      to={`/conversations/${c.id}`}
-                      className="inline-flex items-center gap-1 text-zinc-600 hover:text-zinc-950 font-medium transition-colors"
-                    >
-                      Ver detalhes
-                      <ArrowRight className="w-3 h-3" />
-                    </Link>
+                  <td className={`${cell} rounded-r-lg whitespace-nowrap`}>
+                    {badge ? (
+                      <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                    ) : c.status === 'failed' ? (
+                      <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700">
+                        Falhou
+                      </span>
+                    ) : (
+                      <span className="text-zinc-400">Sem análise</span>
+                    )}
                   </td>
                 </tr>
-              ))
-            )}
+              )
+            })}
           </tbody>
         </table>
       </div>
+
+      {/* Detalhe da conversa: painel que desliza da direita por cima da lista */}
+      {createPortal(
+        <AnimatePresence>
+          {openId && (
+            <>
+              <motion.div
+                key="conversation-veil"
+                className="fixed inset-0 z-40 bg-zinc-300/30"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.2 }}
+                onClick={close}
+                aria-hidden="true"
+              />
+              <motion.div
+                key="conversation-sheet"
+                ref={sheetRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Detalhes da conversa"
+                tabIndex={-1}
+                className="fixed inset-0 z-50 bg-white shadow-[-12px_0_32px_-12px_rgba(0,0,0,0.18)] focus:outline-none"
+                initial={reduceMotion ? { opacity: 0 } : { x: '100%' }}
+                animate={reduceMotion ? { opacity: 1 } : { x: 0 }}
+                exit={reduceMotion ? { opacity: 0 } : { x: '100%' }}
+                transition={
+                  reduceMotion
+                    ? { duration: 0.12 }
+                    : { type: 'tween', duration: 0.32, ease: [0.32, 0.72, 0, 1] }
+                }
+              >
+                <ConversationDetailView
+                  id={openId}
+                  onClose={close}
+                  position={openIndex >= 0 ? { index: openIndex, total: filtered.length } : undefined}
+                  onPrev={openIndex > 0 ? () => goTo(openIndex - 1) : undefined}
+                  onNext={
+                    openIndex >= 0 && openIndex < filtered.length - 1 ? () => goTo(openIndex + 1) : undefined
+                  }
+                />
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   )
 }

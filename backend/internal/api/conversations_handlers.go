@@ -85,7 +85,7 @@ func (s *Server) queryConversations(ctx context.Context, orgID string, includeTe
 	query := `
 		SELECT c.id, c.organization_id, c.agent_id, c.agent_version_id, c.is_test, c.session_id, c.provider, c.model,
 		       c.status, c.ended_reason, c.started_at, c.ended_at, c.duration_ms, c.config_snapshot, c.variables, c.metadata, c.recording_key,
-		       c.cost_usd, c.cost_brl, c.tokens_usage,
+		       c.cost_usd, c.cost_brl, c.tokens_usage, c.direction, c.from_number, c.to_number,
 		       coalesce(a.name, 'Agente Excluído') as agent_name
 		FROM conversations c
 		LEFT JOIN agents a ON a.id = c.agent_id
@@ -108,7 +108,7 @@ func (s *Server) queryConversations(ctx context.Context, orgID string, includeTe
 			&item.SessionID, &item.Provider, &item.Model, &item.Status, &item.EndedReason,
 			&item.StartedAt, &item.EndedAt, &item.DurationMs, &item.ConfigSnapshot, &item.Variables,
 			&item.Metadata, &item.RecordingKey,
-			&item.CostUSD, &item.CostBRL, &item.TokensUsage,
+			&item.CostUSD, &item.CostBRL, &item.TokensUsage, &item.Direction, &item.FromNumber, &item.ToNumber,
 			&item.AgentName)
 		if err != nil {
 			return nil, err

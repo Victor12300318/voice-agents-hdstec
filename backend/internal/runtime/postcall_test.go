@@ -70,6 +70,7 @@ var testPostCallCfg = store.PostCallConfig{
 
 func TestParseAnalysis(t *testing.T) {
 	modelText := "```json\n" + `{
+	  "call_summary_title": " \"Segunda via   de boleto.\" ",
 	  "transcript_summary": " Cliente pediu segunda via. ",
 	  "call_successful": "success",
 	  "evaluation_criteria_results": {
@@ -86,6 +87,9 @@ func TestParseAnalysis(t *testing.T) {
 	got, err := parseAnalysis(testPostCallCfg, modelText)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.CallSummaryTitle != "Segunda via de boleto" {
+		t.Errorf("título = %q", got.CallSummaryTitle)
 	}
 	if got.TranscriptSummary != "Cliente pediu segunda via." {
 		t.Errorf("resumo = %q", got.TranscriptSummary)

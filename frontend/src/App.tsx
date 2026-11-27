@@ -22,7 +22,6 @@ import { api, type Me, type Agent } from './api'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Conversations from './pages/Conversations'
-import ConversationDetailPage from './pages/ConversationDetail'
 import Agents from './pages/Agents'
 import AgentEditor from './pages/AgentEditor'
 import AgentTest from './pages/AgentTest'
@@ -482,7 +481,7 @@ export default function App() {
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto bg-white">
           <AnimatePresence mode="wait">
             <motion.div
-              key={location.pathname}
+              key={location.pathname.startsWith('/conversations') ? '/conversations' : location.pathname}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
@@ -491,7 +490,7 @@ export default function App() {
               <Routes location={location}>
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/conversations" element={<Conversations />} />
-                <Route path="/conversations/:id" element={<ConversationDetailPage />} />
+                <Route path="/conversations/:id" element={<Conversations />} />
                 <Route path="/agents" element={<Agents />} />
                 <Route path="/agents/:id" element={<AgentEditor />} />
                 <Route path="/agents/:id/test" element={<AgentTest />} />

@@ -329,6 +329,7 @@ export type PostCallAnalysis = {
   >
   call_successful?: 'success' | 'failure' | 'unknown'
   transcript_summary?: string
+  call_summary_title?: string
   model?: string
   error?: string
   analyzed_at?: string

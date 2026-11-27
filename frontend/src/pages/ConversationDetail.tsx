@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import {
   ArrowRightLeft,
   Braces,
   Check,
   ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Globe,
@@ -407,8 +408,37 @@ function RecordingPlayer({
 
 type PanelTab = 'geral' | 'cliente' | 'analise' | 'ferramentas' | 'eventos'
 
-export default function ConversationDetailPage() {
-  const { id } = useParams<{ id: string }>()
+// Marcações de entonação como "[super fast]" ou "[calm]" viram etiquetas, em vez de texto corrido.
+const TAG_SPLIT = /(\[[a-zA-ZÀ-ÿ][^\]\r\n]{0,38}\])/g
+const TAG_ONLY = /^\[[a-zA-ZÀ-ÿ][^\]\r\n]{0,38}\]$/
+
+function renderSpeech(text: string) {
+  const parts = text.split(TAG_SPLIT)
+  if (parts.length === 1) return text
+  return parts.map((part, i) =>
+    TAG_ONLY.test(part) ? (
+      <span
+        key={i}
+        className="inline-block mx-0.5 px-1.5 rounded-md border border-fuchsia-200 text-fuchsia-600 text-[13px] leading-5 align-baseline"
+      >
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  )
+}
+
+export interface ConversationDetailProps {
+  id: string
+  onClose: () => void
+  /** Posição na lista de onde a conversa foi aberta (para "3 / 20" e anterior/próxima). */
+  position?: { index: number; total: number }
+  onPrev?: () => void
+  onNext?: () => void
+}
+
+export default function ConversationDetailView({ id, onClose, position, onPrev, onNext }: ConversationDetailProps) {
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [errorMsg, setErrorMsg] = useState('')
   const [panelTab, setPanelTab] = useState<PanelTab>('geral')
@@ -418,9 +448,19 @@ export default function ConversationDetailPage() {
   const [copiedBubbleId, setCopiedBubbleId] = useState<string | null>(null)
 
   useEffect(() => {
+    let cancelled = false
+    setErrorMsg('')
+    setActiveMessageId(null)
     api<ConversationDetail>(`/api/conversations/${id}`)
-      .then(setDetail)
-      .catch((e) => setErrorMsg(e.message))
+      .then((d) => {
+        if (!cancelled) setDetail(d)
+      })
+      .catch((e) => {
+        if (!cancelled) setErrorMsg(e.message)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [id])
 
   // Agrupa fragmentos consecutivos de fala do mesmo interlocutor em mensagens completas e legíveis
@@ -672,10 +712,54 @@ export default function ConversationDetailPage() {
     [timeline],
   )
 
-  if (!detail) {
+  const navButton =
+    'p-1.5 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition-colors duration-75 cursor-pointer disabled:opacity-35 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900/20'
+  const navControls = position && (
+    <div className="flex items-center h-8 rounded-[10px] border border-black/10 overflow-hidden flex-shrink-0">
+      <span className="px-2.5 text-[13px] text-zinc-500 tabular-nums border-r border-black/10 h-full flex items-center">
+        {position.index + 1} / {position.total}
+      </span>
+      <button type="button" onClick={onPrev} disabled={!onPrev} title="Conversa anterior" aria-label="Conversa anterior" className={navButton}>
+        <ChevronUp className="w-4 h-4" />
+      </button>
+      <button type="button" onClick={onNext} disabled={!onNext} title="Próxima conversa" aria-label="Próxima conversa" className={navButton}>
+        <ChevronDown className="w-4 h-4" />
+      </button>
+    </div>
+  )
+  const closeButton = (
+    <button
+      type="button"
+      onClick={onClose}
+      title="Fechar (Esc)"
+      aria-label="Fechar conversa"
+      className="p-2 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors duration-75 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+    >
+      <X className="w-4 h-4" />
+    </button>
+  )
+
+  // Enquanto carrega (ou ao trocar de conversa), mantém a barra do painel e mostra um esqueleto.
+  if (!detail || detail.conversation.id !== id) {
     return (
-      <div className="flex items-center justify-center p-12 text-zinc-500 text-sm">
-        {errorMsg || 'Carregando conversa…'}
+      <div className="flex flex-col h-full bg-white">
+        <div className="flex items-center justify-between gap-3 px-3 h-12 border-b border-zinc-200/80 flex-shrink-0">
+          <div className="flex items-center gap-3">{navControls}</div>
+          {closeButton}
+        </div>
+        {errorMsg ? (
+          <p className="p-12 text-center text-sm text-red-700">Não foi possível abrir a conversa: {errorMsg}</p>
+        ) : (
+          <div className="flex-1 grid lg:grid-cols-2 gap-8 p-6" aria-busy="true" aria-label="Carregando conversa">
+            {[0, 1].map((col) => (
+              <div key={col} className="space-y-4">
+                {[72, 48, 64, 40].map((w, i) => (
+                  <div key={i} className="h-14 rounded-xl bg-zinc-100 animate-pulse" style={{ width: `${w + col * 12}%` }} />
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     )
   }
@@ -728,12 +812,13 @@ export default function ConversationDetailPage() {
   }
 
   return (
-    <div className="-m-6 sm:-m-8 flex flex-col lg:h-[calc(100dvh-3.25rem)] bg-white">
+    <div className="flex flex-col h-full bg-white overflow-y-auto lg:overflow-hidden">
       {/* Barra de título */}
-      <div className="flex items-center justify-between gap-3 px-4 h-12 border-b border-zinc-200/80 flex-shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-sm font-semibold text-zinc-900 truncate">
-            Conversa com {agent?.name || 'Agente'}
+      <div className="flex items-center justify-between gap-3 px-3 h-12 border-b border-zinc-200/80 flex-shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          {navControls}
+          <h1 className="text-sm font-medium text-zinc-900 truncate">
+            {analysis?.call_summary_title || `Conversa com ${agent?.name || 'Agente'}`}
           </h1>
           <Chip>{c.is_test ? 'Teste' : 'Produção'}</Chip>
         </div>
@@ -751,14 +836,7 @@ export default function ConversationDetailPage() {
             )}
             {copiedAll ? 'Transcrição copiada' : 'Copiar transcrição'}
           </button>
-          <Link
-            to="/conversations"
-            title="Fechar e voltar para Conversas"
-            aria-label="Fechar e voltar para Conversas"
-            className="p-2 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
-          >
-            <X className="w-4 h-4" />
-          </Link>
+          {closeButton}
         </div>
       </div>
 
@@ -768,7 +846,7 @@ export default function ConversationDetailPage() {
         </div>
       )}
 
-      <div className="flex flex-col lg:flex-row flex-1 min-h-0">
+      <div className="flex flex-col lg:flex-row lg:flex-1 lg:min-h-0">
         {/* Transcrição */}
         <div className="lg:flex-1 lg:min-w-0 lg:overflow-y-auto overscroll-contain px-3 sm:px-4 py-5">
           <p className="text-center text-xs text-zinc-700 mb-4">
@@ -835,7 +913,7 @@ export default function ConversationDetailPage() {
                         {isCaller ? 'Usuário' : item.speaker === (agent?.name || 'Agente') ? 'Agente' : item.speaker}
                       </div>
                       <p className="text-sm text-zinc-900 leading-relaxed whitespace-pre-wrap break-words mt-0.5">
-                        {item.text}
+                        {isCaller ? item.text : renderSpeech(item.text)}
                       </p>
                       <div className="flex items-center gap-3 mt-1.5 text-[13px] text-zinc-500">
                         <button
