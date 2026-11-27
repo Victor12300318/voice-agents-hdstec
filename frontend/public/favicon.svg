@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Inexx Agents</title>
+  <rect width="32" height="32" rx="7" fill="#0f0f10"/>
+  <!-- I -->
+  <rect x="6.5" y="8" width="4.2" height="16" fill="#fff"/>
+  <!-- A -->
+  <path d="M13.2 24 18.3 8h3L26.4 24h-4.1l-.9-3.2h-3.2L17.3 24Zm6-6.4h1.3l-.65-2.6Z" fill="#fff" fill-rule="evenodd"/>
+</svg>

@@ -23,7 +23,7 @@ export default function BrandLogo({ collapsed = false, size = 16, className = ''
     <span
       role="img"
       aria-label={BRAND_NAME}
-      className={`inline-flex items-baseline whitespace-nowrap select-none text-zinc-950 leading-none ${className}`}
+      className={`inline-flex items-baseline whitespace-nowrap select-none text-zinc-950 leading-[1.3] ${className}`}
       style={{ fontSize: size, letterSpacing: '-0.025em' }}
     >
       {LETTERS.map((ch, i) => {
@@ -41,7 +41,9 @@ export default function BrandLogo({ collapsed = false, size = 16, className = ''
           <motion.span
             key={i}
             aria-hidden="true"
-            className="inline-block overflow-hidden font-semibold"
+            // Corta só na horizontal (para a letra sumir ao recolher); na vertical fica livre,
+            // senão as descendentes de "g" e de "x" são aparadas.
+            className="inline-block [overflow-x:clip] [overflow-y:visible] font-semibold"
             initial={false}
             animate={
               collapsed
