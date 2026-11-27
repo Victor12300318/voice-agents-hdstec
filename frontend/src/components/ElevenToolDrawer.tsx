@@ -1634,8 +1634,11 @@ export default function ElevenToolDrawer({
                               onChange={(e) => setInterruptionMode(e.target.value)}
                               className="w-full px-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs"
                             >
-                              <option value="allow">allow (Permitir interrupções)</option>
-                              <option value="block">block (Bloquear durante execução)</option>
+                              <option value="allow">Permitir interrupções</option>
+                              <option value="block">Bloquear enquanto a ferramenta executa</option>
+                              <option value="disable_during_tool_and_turn">
+                                Bloquear até o agente terminar de falar o resultado
+                              </option>
                             </select>
                           </div>
 
@@ -1680,12 +1683,27 @@ export default function ElevenToolDrawer({
                               onChange={(e) => setExecutionMode(e.target.value)}
                               className="w-full px-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs"
                             >
-                              <option value="immediate">immediate (Imediato)</option>
-                              <option value="post_tool_speech">post_tool_speech</option>
-                              <option value="async">async (Assíncrono)</option>
+                              <option value="immediate">Imediato</option>
+                              <option value="post_tool_speech">Depois que o agente terminar de falar</option>
                             </select>
                           </div>
                         </div>
+
+                        {toolCallSound && (
+                          <div>
+                            <label className="block font-semibold text-zinc-800 mb-1">
+                              Quando tocar o som (tool_call_sound_behavior)
+                            </label>
+                            <select
+                              value={toolCallSoundBehavior}
+                              onChange={(e) => setToolCallSoundBehavior(e.target.value)}
+                              className="w-full px-3 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs"
+                            >
+                              <option value="auto">Só se a ferramenta demorar (cerca de 1 s)</option>
+                              <option value="always">Sempre, assim que o agente parar de falar</option>
+                            </select>
+                          </div>
+                        )}
 
                         <div>
                           <label className="block font-semibold text-zinc-800 mb-1">

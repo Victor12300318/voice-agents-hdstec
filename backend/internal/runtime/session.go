@@ -869,6 +869,124 @@ func (rt *Runtime) RunSessionWithOptions(
 		recordEventAsync("tool_result", payload)
 	}
 
+	// --- Comportamentos por Tool (tool_behavior.go) ---
+
+	// Bloqueio de Interruption: o áudio do Caller deixa de ser enviado ao provider enquanto a
+	// Tool roda (e, se configurado, até o Agent terminar de falar o resultado).
+	var toolHoldCallerAudio atomic.Bool
+	var toolHoldSeq atomic.Int64
+	beginToolGuard := func(b toolBehavior) {
+		if !b.BlockInterruptions {
+			return
+		}
+		ignoringCallerAudio.Store(true)
+		toolHoldCallerAudio.Store(true)
+		seq := toolHoldSeq.Add(1)
+		// Segurança: nunca deixa o Caller mudo por mais de 25 s se algo sair do esperado.
+		time.AfterFunc(25*time.Second, func() {
+			if toolHoldSeq.Load() == seq && toolHoldCallerAudio.CompareAndSwap(true, false) && !callEnding.Load() {
+				ignoringCallerAudio.Store(false)
+			}
+		})
+	}
+	endToolGuard := func(b toolBehavior) {
+		if !b.BlockInterruptions {
+			return
+		}
+		if b.BlockThroughTurn {
+			// Libera no turn_complete da fala que traz o resultado (ver EventTurnComplete).
+			turnAgentAudioBytes = 0
+			return
+		}
+		toolHoldCallerAudio.Store(false)
+		if !callEnding.Load() {
+			ignoringCallerAudio.Store(false)
+		}
+	}
+
+	// waitAgentPlayback espera a fala já enviada ao Caller terminar de tocar (execution_mode post_tool_speech).
+	waitAgentPlayback := func(max time.Duration) {
+		playbackMu.Lock()
+		wait := time.Until(agentPlaybackEndsAt)
+		playbackMu.Unlock()
+		if wait <= 0 {
+			return
+		}
+		if wait > max {
+			wait = max
+		}
+		select {
+		case <-time.After(wait):
+		case <-sessionCtx.Done():
+		}
+	}
+
+	// startToolSound toca o som de espera em tempo real enquanto a Tool executa. Começa só depois
+	// que a fala do Agent terminar de tocar, para não atrasar a resposta com som enfileirado.
+	startToolSound := func(b toolBehavior) (stop func()) {
+		loop := toolSoundLoop(b.Sound, cat.OutputSampleRate)
+		if len(loop) == 0 {
+			return func() {}
+		}
+		playbackMu.Lock()
+		wait := time.Until(agentPlaybackEndsAt)
+		playbackMu.Unlock()
+		if wait < 0 {
+			wait = 0
+		}
+		if !b.SoundAlways && wait < toolSoundAutoDelayMS*time.Millisecond {
+			wait = toolSoundAutoDelayMS * time.Millisecond
+		}
+		done := make(chan struct{})
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			select {
+			case <-done:
+				return
+			case <-sessionCtx.Done():
+				return
+			case <-time.After(wait):
+			}
+			chunkBytes := (cat.OutputSampleRate * 2 / 10) &^ 1 // 100 ms
+			if chunkBytes <= 0 || chunkBytes > len(loop) {
+				return
+			}
+			pos := 0
+			nextChunk := func() []byte {
+				chunk := make([]byte, chunkBytes)
+				for i := 0; i < chunkBytes; i++ {
+					chunk[i] = loop[(pos+i)%len(loop)]
+				}
+				pos = (pos + chunkBytes) % len(loop)
+				return chunk
+			}
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for i := 0; ; i++ {
+				chunk := nextChunk()
+				rec.AddAgentAudio(chunk)
+				if err := sendBinary(chunk); err != nil {
+					return
+				}
+				if i == 0 {
+					continue // envia 200 ms de saída para o player do Caller não ficar sem áudio
+				}
+				select {
+				case <-done:
+					return
+				case <-sessionCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+		return func() {
+			close(done)
+			<-finished
+		}
+	}
+
 	resolveGuardianConfig := func() store.GuardianJevConfig {
 		g := store.GuardianJevConfig{
 			Enabled:                false,
@@ -1110,7 +1228,13 @@ func (rt *Runtime) RunSessionWithOptions(
 					turnHadToolCall = false
 					currentTurnAgentText.Reset()
 					lastCallerSpeechEnd = time.Time{}
-					ignoringCallerAudio.Store(false)
+					if toolHoldCallerAudio.Load() && turnAgentAudioBytes == 0 {
+						// Tool com Interruption bloqueada até o fim da fala: o resultado ainda não foi
+						// falado (este turn_complete é o da chamada da Tool), então o bloqueio continua.
+					} else {
+						toolHoldCallerAudio.Store(false)
+						ignoringCallerAudio.Store(false)
+					}
 					_ = sendJSON(serverMessage{Type: "turn_complete"})
 					if pendingTransferTarget != "" {
 						time.Sleep(300 * time.Millisecond)
@@ -2094,15 +2218,26 @@ func (rt *Runtime) RunSessionWithOptions(
 							}
 						}
 
+						// Comportamentos da Tool configurados na gaveta (padrão ElevenLabs)
+						toolBeh := newToolBehavior(targetTool.Config)
+						beginToolGuard(toolBeh)
+						if toolBeh.WaitForSpeech {
+							waitAgentPlayback(8 * time.Second)
+						}
+						stopToolSound := startToolSound(toolBeh)
+
 						execRes := executor.ExecuteWithVars(sessionCtx, targetTool, callArgs, allVars)
 						for attempt := 0; attempt < maxRetries && execRes.Status != "success"; attempt++ {
 							time.Sleep(250 * time.Millisecond)
 							execRes = executor.ExecuteWithVars(sessionCtx, targetTool, callArgs, allVars)
 						}
+						stopToolSound()
+						endToolGuard(toolBeh)
 						for varKey, varVal := range execRes.AssignedVars {
 							allVars[varKey] = varVal
 						}
-						_ = getProvSess().SendToolResult(fc, execRes.Result)
+						// O log guarda o resultado bruto; o modelo recebe o erro conforme tool_error_handling_mode.
+						_ = getProvSess().SendToolResult(fc, applyToolErrorMode(toolBeh.ErrorMode, execRes.Status, execRes.Result))
 						_ = rt.Store.RecordToolExecution(sessionCtx, store.ToolExecution{
 							OrganizationID:  orgID,
 							AgentID:         agentID,
@@ -2728,7 +2863,7 @@ func (rt *Runtime) bindAgentToolsAndMCP(
 		usedToolNames[fnName] = true
 		*toolSpecs = append(*toolSpecs, voice.ToolSpec{
 			Name:        fnName,
-			Description: t.Description,
+			Description: describeToolForModel(t),
 			Parameters:  deriveWebhookToolParams(t),
 		})
 		registeredTools[fnName] = t
