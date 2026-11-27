@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"voiceagent/internal/store"
 	"voiceagent/internal/variables"
@@ -20,6 +21,10 @@ import (
 // skipTurnMaxSuppress limita por quanto tempo a fala do Agent é descartada após skip_turn,
 // caso o Caller não volte a falar (o runtime pode precisar falar de novo, ex.: aviso de silêncio).
 const skipTurnMaxSuppressMS = 10_000
+
+// skipTurnSilenceGrace é quanto o aviso de silêncio do Guardião espera depois de um skip_turn,
+// em vez dos 13s normais: o Caller pediu um tempo, então não deve ser cobrado logo em seguida.
+const skipTurnSilenceGrace = 45 * time.Second
 
 func isSkipTurnTool(name string) bool { return name == "pular_vez" || name == "skip_turn" }
 func isLanguageDetectionTool(name string) bool {

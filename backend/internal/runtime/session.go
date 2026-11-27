@@ -1189,6 +1189,11 @@ func (rt *Runtime) RunSessionWithOptions(
 							strings.Contains(spokenInTurn, "aguarde") {
 							silenceWait = remPlay + 28*time.Second
 						}
+						// O Caller pediu um momento (skip_turn) e ainda não voltou a falar: dá bem mais
+						// tempo antes de perguntar se ele continua na linha.
+						if !skipTurnSetAt.IsZero() && skipTurnSetAt.After(lastCallerAtSnap) {
+							silenceWait = remPlay + skipTurnSilenceGrace
+						}
 						silenceTimer = time.AfterFunc(silenceWait, func() {
 							if callEnding.Load() || sessionCtx.Err() != nil {
 								return

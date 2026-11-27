@@ -275,8 +275,10 @@ export default function PostCallPanel({ value, saving, onChange, onSave }: PostC
           <div>
             <h3 className="font-semibold text-zinc-900 text-sm">Webhook pós-chamada</h3>
             <p className="text-[11px] text-zinc-500">
-              POST enviado ao fim de cada conversa com transcrição, análise e variáveis, no mesmo
-              formato <code className="font-mono">post_call_transcription</code> da ElevenLabs.
+              POST enviado ao fim de cada conversa (inclusive conversas de teste, marcadas com{' '}
+              <code className="font-mono">is_test</code>) com transcrição, análise e variáveis, em
+              formato baseado no <code className="font-mono">post_call_transcription</code> da
+              ElevenLabs.
             </p>
           </div>
         </div>
