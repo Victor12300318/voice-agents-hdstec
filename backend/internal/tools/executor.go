@@ -76,6 +76,15 @@ func (e *Executor) ExecuteWithVars(ctx context.Context, tool store.Tool, args ma
 	for k, v := range vars {
 		effectiveVars[k] = v
 	}
+	// As System Variables também respondem pelo nome curto (caller_id -> system__caller_id),
+	// desde que não exista uma Variable com esse nome.
+	for k, v := range vars {
+		if short, ok := strings.CutPrefix(k, "system__"); ok && short != "" {
+			if _, taken := effectiveVars[short]; !taken {
+				effectiveVars[short] = v
+			}
+		}
+	}
 
 	var res ExecutionResult
 
@@ -126,6 +135,11 @@ func resolveSchemaParamValue(ps store.ToolParamSchema, args map[string]any, vars
 		if ps.DynamicVariable != "" {
 			if v, ok := vars[ps.DynamicVariable]; ok {
 				return v, true
+			}
+			// Variable ainda sem valor: o campo vai vazio em vez de sumir da requisição,
+			// para o destino enxergar que o parâmetro existe.
+			if _, fromLLM := args[ps.Name]; !fromLLM {
+				return "", true
 			}
 		}
 	}
