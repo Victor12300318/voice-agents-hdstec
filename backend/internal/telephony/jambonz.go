@@ -160,6 +160,12 @@ func (t *JambonzTransport) Close(reason string) error {
 
 // OnTransfer executa uma transferência cega (SIP REFER ou redirecionamento de chamada no Jambonz).
 func (t *JambonzTransport) OnTransfer(ctx context.Context, targetNumber string) error {
+	return t.OnTransferRequest(ctx, runtime.TransferRequest{Destination: targetNumber})
+}
+
+// OnTransferRequest redireciona a chamada para um telefone ou SIP URI, com cabeçalhos SIP personalizados.
+func (t *JambonzTransport) OnTransferRequest(ctx context.Context, treq runtime.TransferRequest) error {
+	targetNumber := treq.Destination
 	if t.apiURL == "" || t.callSid == "" || t.accountSid == "" {
 		// Sem cliente REST configurado, sinaliza encerramento local
 		return nil
@@ -167,18 +173,11 @@ func (t *JambonzTransport) OnTransfer(ctx context.Context, targetNumber string) 
 
 	// Chamada da API REST do Jambonz para redirecionar a chamada
 	url := fmt.Sprintf("%s/v1/Accounts/%s/Calls/%s", t.apiURL, t.accountSid, t.callSid)
+	_ = targetNumber
 	body, _ := json.Marshal(map[string]any{
 		"action": "redirect",
 		"data": []map[string]any{
-			{
-				"verb": "dial",
-				"target": []map[string]any{
-					{
-						"type":   "phone",
-						"number": targetNumber,
-					},
-				},
-			},
+			jambonzDialVerb(treq),
 		},
 	})
 
@@ -204,3 +203,16 @@ func (t *JambonzTransport) OnTransfer(ctx context.Context, targetNumber string) 
 }
 
 var _ runtime.CallTransport = (*JambonzTransport)(nil)
+
+// jambonzDialVerb monta o verbo dial: destino "sip" (com sipUri) ou "phone", e cabeçalhos SIP personalizados.
+func jambonzDialVerb(treq runtime.TransferRequest) map[string]any {
+	target := map[string]any{"type": "phone", "number": treq.Destination}
+	if treq.IsSIP() {
+		target = map[string]any{"type": "sip", "sipUri": treq.Destination}
+	}
+	verb := map[string]any{"verb": "dial", "target": []map[string]any{target}}
+	if len(treq.SIPHeaders) > 0 {
+		verb["headers"] = treq.SIPHeaders
+	}
+	return verb
+}

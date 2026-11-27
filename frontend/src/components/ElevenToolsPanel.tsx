@@ -27,6 +27,7 @@ import {
   type GuardianJevConfig,
 } from '../api'
 import { type ToolCategory } from './ElevenToolDrawer'
+import TransferToNumberDrawer from './TransferToNumberDrawer'
 
 interface ElevenToolsPanelProps {
   currentAgentId?: string
@@ -76,6 +77,8 @@ export default function ElevenToolsPanel({
 
   // Estado da Gaveta de Configuração de "Transferir para agente" (transfer_to_agent)
   const [isTransferDrawerOpen, setIsTransferDrawerOpen] = useState(false)
+  const [isNumberTransferOpen, setIsNumberTransferOpen] = useState(false)
+  const numberTransferRulesCount = systemToolsConfig?.transfer_to_number?.transfers?.length || 0
   const [workspaceAgents, setWorkspaceAgents] = useState<Agent[]>([])
   const [transferDescription, setTransferDescription] = useState('')
   const [transferRules, setTransferRules] = useState<AgentTransferRule[]>([])
@@ -721,6 +724,8 @@ export default function ElevenToolsPanel({
                       onClick={() => {
                         if (st.id === 'transferir_agente') {
                           openTransferAgentSettings()
+                        } else if (st.id === 'transferir_numero') {
+                          setIsNumberTransferOpen(true)
                         } else if (st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz') {
                           openGuardianSettings()
                         } else {
@@ -743,6 +748,19 @@ export default function ElevenToolsPanel({
                           : 'regras de transferência configuradas'}
                       </div>
                     )}
+                    {st.id === 'transferir_numero' && (
+                      <div
+                        className={`text-[10px] font-medium ${
+                          numberTransferRulesCount > 0 ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {numberTransferRulesCount === 0
+                          ? 'Sem regras: o agente pode discar qualquer número'
+                          : numberTransferRulesCount === 1
+                            ? '1 destino permitido'
+                            : `${numberTransferRulesCount} destinos permitidos`}
+                      </div>
+                    )}
                     {st.id === 'guardiao_jev' && (
                       <div className="text-[10px] text-emerald-700 font-medium">
                         {systemToolsConfig?.guardian_jev?.model || 'typesafe/jev-router'} • Alucinação, Mudo e Caixa Postal
@@ -757,6 +775,8 @@ export default function ElevenToolsPanel({
                     onClick={() => {
                       if (st.id === 'transferir_agente') {
                         openTransferAgentSettings()
+                      } else if (st.id === 'transferir_numero') {
+                        setIsNumberTransferOpen(true)
                       } else if (st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz') {
                         openGuardianSettings()
                       }
@@ -782,6 +802,16 @@ export default function ElevenToolsPanel({
       {/* =====================================================================
           GAVETA DE CONFIGURAÇÃO: TRANSFERÊNCIA DE AGENTE (transfer_to_agent)
          ===================================================================== */}
+      <TransferToNumberDrawer
+        open={isNumberTransferOpen}
+        value={systemToolsConfig?.transfer_to_number}
+        onClose={() => setIsNumberTransferOpen(false)}
+        onSave={(next) => {
+          onSaveSystemToolsConfig?.({ ...systemToolsConfig, transfer_to_number: next }, 'transferir_numero')
+          setIsNumberTransferOpen(false)
+        }}
+      />
+
       <Sheet
         open={isTransferDrawerOpen}
         onClose={() => setIsTransferDrawerOpen(false)}

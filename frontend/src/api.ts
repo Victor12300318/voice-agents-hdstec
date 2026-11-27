@@ -335,7 +335,27 @@ export type PostCallAnalysis = {
   analyzed_at?: string
 }
 
+export type SIPHeader = {
+  type: 'static' | 'dynamic'
+  key: string
+  value: string
+}
+
+// Destino permitido para a transferência para número e quando usá-lo.
+export type NumberTransferRule = {
+  condition: string
+  destination_type: 'phone' | 'sip_uri'
+  destination: string
+  custom_sip_headers?: SIPHeader[]
+}
+
+export type TransferToNumberToolConfig = {
+  description: string
+  transfers: NumberTransferRule[]
+}
+
 export type SystemToolsConfig = {
+  transfer_to_number?: TransferToNumberToolConfig
   post_call?: PostCallConfig
   transfer_to_agent?: TransferToAgentToolConfig
   guardian_jev?: GuardianJevConfig

@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -113,6 +115,7 @@ type TwilioTransport struct {
 	outRemainder     []byte
 	mu               sync.RWMutex
 	writeMu          sync.Mutex
+	transferred      atomic.Bool
 }
 
 func NewTwilioTransport(
@@ -297,7 +300,8 @@ func (t *TwilioTransport) Close(reason string) error {
 	authToken := t.authToken
 	t.mu.RUnlock()
 
-	if callSid != "" && accountSid != "" && authToken != "" {
+	// Depois de uma transferência a chamada segue no destino; encerrá-la aqui derrubaria o Caller.
+	if callSid != "" && accountSid != "" && authToken != "" && !t.transferred.Load() {
 		go func(acc, tok, sid string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
@@ -325,6 +329,47 @@ func (t *TwilioTransport) Close(reason string) error {
 
 // OnTransfer executa transferência de chamada via API REST da Twilio atualizando a Call com TwiML <Dial>.
 func (t *TwilioTransport) OnTransfer(ctx context.Context, targetNumber string) error {
+	return t.OnTransferRequest(ctx, runtime.TransferRequest{Destination: targetNumber})
+}
+
+// BuildTwilioTransferTwiML monta o TwiML de transferência: <Number> para telefones e <Sip> para
+// SIP URIs, com os cabeçalhos personalizados na query da URI. A Twilio só repassa cabeçalhos
+// com prefixo "X-", então o prefixo é adicionado quando falta.
+func BuildTwilioTransferTwiML(req runtime.TransferRequest) string {
+	esc := func(s string) string {
+		var sb strings.Builder
+		_ = xml.EscapeText(&sb, []byte(s))
+		return sb.String()
+	}
+	dest := strings.TrimSpace(req.Destination)
+	if !req.IsSIP() {
+		return "<Response><Dial><Number>" + esc(dest) + "</Number></Dial></Response>"
+	}
+	if len(req.SIPHeaders) > 0 {
+		keys := make([]string, 0, len(req.SIPHeaders))
+		for k := range req.SIPHeaders {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		params := make([]string, 0, len(keys))
+		for _, k := range keys {
+			name := k
+			if !strings.HasPrefix(strings.ToLower(name), "x-") && !strings.EqualFold(name, "User-to-User") {
+				name = "X-" + name
+			}
+			params = append(params, url.QueryEscape(name)+"="+url.QueryEscape(req.SIPHeaders[k]))
+		}
+		sep := "?"
+		if strings.Contains(dest, "?") {
+			sep = "&"
+		}
+		dest += sep + strings.Join(params, "&")
+	}
+	return "<Response><Dial><Sip>" + esc(dest) + "</Sip></Dial></Response>"
+}
+
+// OnTransferRequest transfere a chamada atualizando-a na API REST da Twilio com um TwiML <Dial>.
+func (t *TwilioTransport) OnTransferRequest(ctx context.Context, treq runtime.TransferRequest) error {
 	t.mu.RLock()
 	callSid := t.callSid
 	accountSid := t.accountSid
@@ -340,7 +385,9 @@ func (t *TwilioTransport) OnTransfer(ctx context.Context, targetNumber string) e
 		url.PathEscape(callSid),
 	)
 
-	twiml := fmt.Sprintf("<Response><Dial>%s</Dial></Response>", targetNumber)
+	twiml := BuildTwilioTransferTwiML(treq)
+	// A chamada continua viva no destino: o Close() não pode mais encerrá-la.
+	t.transferred.Store(true)
 	form := url.Values{}
 	form.Set("Twiml", twiml)
 
@@ -358,6 +405,7 @@ func (t *TwilioTransport) OnTransfer(ctx context.Context, targetNumber string) e
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
+		t.transferred.Store(false)
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		return fmt.Errorf("twilio transfer error HTTP %d: %s", resp.StatusCode, string(b))
 	}

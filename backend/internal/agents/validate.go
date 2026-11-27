@@ -94,7 +94,111 @@ func ValidateDraft(u *store.AgentUpdate, reg *voice.Registry) []string {
 		}
 	}
 	errs = append(errs, validatePostCall(u.SystemToolsConfig.PostCall)...)
+	errs = append(errs, validateNumberTransfers(u.SystemToolsConfig.TransferToNumber)...)
 	return errs
+}
+
+// validateNumberTransfers checa e normaliza as regras de transfer_to_number.
+func validateNumberTransfers(tc *store.TransferToNumberToolConfig) []string {
+	if tc == nil {
+		return nil
+	}
+	var errs []string
+	add := func(f string, a ...any) { errs = append(errs, fmt.Sprintf(f, a...)) }
+
+	if len(tc.Transfers) > 20 {
+		add("Transferir para número: máx. 20 regras")
+	}
+	seen := map[string]bool{}
+	for i := range tc.Transfers {
+		r := &tc.Transfers[i]
+		n := i + 1
+		r.Condition = strings.TrimSpace(r.Condition)
+		r.Destination = strings.TrimSpace(r.Destination)
+		lower := strings.ToLower(r.Destination)
+		isSIP := strings.HasPrefix(lower, "sip:") || strings.HasPrefix(lower, "sips:")
+		hasVar := strings.Contains(r.Destination, "{{")
+		// O tipo acompanha o que foi digitado; variável pura ({{ramal}}) mantém o tipo escolhido.
+		if isSIP {
+			r.DestinationType = "sip_uri"
+		} else if r.DestinationType != "sip_uri" || !hasVar {
+			r.DestinationType = "phone"
+		}
+
+		switch {
+		case r.Destination == "":
+			add("Transferir para número, regra %d: informe o destino", n)
+		case strings.ContainsAny(r.Destination, " \t\r\n<>\"") && !hasVar:
+			add("Transferir para número, regra %d: o destino não pode ter espaços nem < > \"", n)
+		case isSIP && !hasVar && !strings.Contains(r.Destination, "@"):
+			add("Transferir para número, regra %d: SIP URI inválida (ex.: sip:8016@pbx.exemplo.com:5060)", n)
+		case !isSIP && !hasVar && !phoneLike(r.Destination):
+			add("Transferir para número, regra %d: use um número (ex.: +5511999998888), um ramal ou uma SIP URI", n)
+		}
+		if seen[lower] && r.Destination != "" {
+			add("Transferir para número, regra %d: destino repetido", n)
+		}
+		seen[lower] = true
+		if r.Condition == "" && len(tc.Transfers) > 1 {
+			add("Transferir para número, regra %d: descreva quando usar este destino", n)
+		}
+		if utf8.RuneCountInString(r.Condition) > 1000 {
+			add("Transferir para número, regra %d: condição com máx. 1.000 caracteres", n)
+		}
+
+		if len(r.CustomSIPHeaders) > 20 {
+			add("Transferir para número, regra %d: máx. 20 cabeçalhos SIP", n)
+		}
+		if len(r.CustomSIPHeaders) > 0 && !isSIP {
+			add("Transferir para número, regra %d: cabeçalhos SIP só valem para destino SIP URI", n)
+		}
+		clean := r.CustomSIPHeaders[:0]
+		for _, h := range r.CustomSIPHeaders {
+			h.Key = strings.TrimSpace(h.Key)
+			h.Value = strings.TrimSpace(h.Value)
+			if h.Key == "" && h.Value == "" {
+				continue
+			}
+			if h.Type != "dynamic" {
+				h.Type = "static"
+			}
+			if !sipHeaderName(h.Key) {
+				add("Transferir para número, regra %d: nome de cabeçalho SIP inválido %q (até 64 letras, números e hífens)", n, h.Key)
+			}
+			if h.Value == "" {
+				add("Transferir para número, regra %d: cabeçalho %q sem valor", n, h.Key)
+			}
+			clean = append(clean, h)
+		}
+		r.CustomSIPHeaders = clean
+	}
+	return errs
+}
+
+func phoneLike(s string) bool {
+	digits := 0
+	for i, c := range s {
+		switch {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '+' && i == 0, c == '*', c == '#':
+		default:
+			return false
+		}
+	}
+	return digits >= 2 && digits <= 20
+}
+
+func sipHeaderName(s string) bool {
+	if s == "" || len(s) > 64 || strings.HasPrefix(s, "-") || strings.HasSuffix(s, "-") || strings.Contains(s, "--") {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 var dataCollectionTypes = []string{"string", "boolean", "integer", "number"}

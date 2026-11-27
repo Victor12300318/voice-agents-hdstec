@@ -60,14 +60,35 @@ type PostCallConfig struct {
 	WebhookSecret      string                `json:"webhook_secret,omitempty"`
 }
 
+// SIPHeader é um cabeçalho SIP personalizado enviado numa transferência para SIP URI.
+type SIPHeader struct {
+	Type  string `json:"type"` // static | dynamic (valor = nome de uma Variable)
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// NumberTransferRule é um destino permitido para transfer_to_number e quando usá-lo.
+type NumberTransferRule struct {
+	Condition        string      `json:"condition"`
+	DestinationType  string      `json:"destination_type"` // phone | sip_uri
+	Destination      string      `json:"destination"`      // aceita {{variáveis}}
+	CustomSIPHeaders []SIPHeader `json:"custom_sip_headers,omitempty"`
+}
+
+type TransferToNumberToolConfig struct {
+	Description string               `json:"description"`
+	Transfers   []NumberTransferRule `json:"transfers"`
+}
+
 type SystemToolsConfig struct {
-	PostCall         *PostCallConfig            `json:"post_call,omitempty"`
-	TransferToAgent  *TransferToAgentToolConfig `json:"transfer_to_agent,omitempty"`
-	GuardianJev      *GuardianJevConfig         `json:"guardian_jev,omitempty"`
-	DelegationModel  string                     `json:"delegation_model,omitempty"`
-	SpeakerPrompt    string                     `json:"speaker_prompt,omitempty"`
-	PersonalityPacks []string                   `json:"personality_packs,omitempty"`
-	ReasoningEffort  string                     `json:"reasoning_effort,omitempty"`
+	TransferToNumber *TransferToNumberToolConfig `json:"transfer_to_number,omitempty"`
+	PostCall         *PostCallConfig             `json:"post_call,omitempty"`
+	TransferToAgent  *TransferToAgentToolConfig  `json:"transfer_to_agent,omitempty"`
+	GuardianJev      *GuardianJevConfig          `json:"guardian_jev,omitempty"`
+	DelegationModel  string                      `json:"delegation_model,omitempty"`
+	SpeakerPrompt    string                      `json:"speaker_prompt,omitempty"`
+	PersonalityPacks []string                    `json:"personality_packs,omitempty"`
+	ReasoningEffort  string                      `json:"reasoning_effort,omitempty"`
 }
 
 // AgentConfig é o que uma Agent Version congela (ADR 0002): tudo que é do Agent,

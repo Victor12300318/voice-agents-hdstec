@@ -300,15 +300,8 @@ func (rt *Runtime) prepareSession(
 					Parameters:  []voice.Param{},
 				},
 			)
-		} else if st == "transferir_numero" {
-			ps.toolSpecs = append(ps.toolSpecs, voice.ToolSpec{
-				Name:        "transferir_numero",
-				Description: "Transfere a chamada telefônica para outro número ou ramal após avisar o Caller.",
-				Parameters: []voice.Param{
-					{Name: "numero", Type: "string", Description: "Número de telefone de destino no formato E.164 ou ramal (ex: +5511999998888)", Required: true},
-					{Name: "motivo", Type: "string", Description: "Motivo ou departamento da transferência (ex: financeiro, suporte humano)", Required: false},
-				},
-			})
+		} else if isNumberTransferTool(st) {
+			ps.toolSpecs = append(ps.toolSpecs, numberTransferSpecs(cfg)...)
 		} else if st == "transferir_agente" || st == "transfer_to_agent" {
 			transferDesc := "Transfere a conversa em andamento para outro agente de IA especializado quando a condição correspondente for atendida."
 			var rulesPrompt strings.Builder
@@ -702,7 +695,8 @@ func (rt *Runtime) RunSessionWithOptions(
 	finalStatus := "completed"
 	finalReason := "caller_hangup"
 	pendingHangupAfterTurn := false
-	pendingTransferTarget := ""
+	var pendingTransfer *TransferRequest
+	pendingTransferWaited := false
 	var callEnding atomic.Bool
 	var turnAgentAudioBytes int
 	var turnFirstAudioAt time.Time
@@ -1236,11 +1230,29 @@ func (rt *Runtime) RunSessionWithOptions(
 						ignoringCallerAudio.Store(false)
 					}
 					_ = sendJSON(serverMessage{Type: "turn_complete"})
-					if pendingTransferTarget != "" {
-						time.Sleep(300 * time.Millisecond)
-						_ = tr.OnTransfer(sessionCtx, pendingTransferTarget)
-						terminate("completed", "transferred")
-						return
+					if pendingTransfer != nil {
+						if turnAgentAudioBytes == 0 && !pendingTransferWaited {
+							// O modelo chamou a tool sem ter falado: este turn_complete é o da chamada.
+							// Dá uma chance à fala de aviso (próximo turno) antes de transferir.
+							pendingTransferWaited = true
+							time.AfterFunc(6*time.Second, func() {
+								if sessionCtx.Err() == nil && !callEnding.Load() {
+									_ = executeTransfer(sessionCtx, tr, *pendingTransfer)
+									terminate("completed", "transferred")
+								}
+							})
+						} else {
+							// Espera o aviso ao Caller terminar de tocar antes de tirar a chamada do Agent.
+							waitAgentPlayback(8 * time.Second)
+							time.Sleep(300 * time.Millisecond)
+							callEnding.Store(true)
+							if err := executeTransfer(sessionCtx, tr, *pendingTransfer); err != nil {
+								rt.Log.Warn("transfer_failed", "conversation_id", conv.ID, "error", err)
+								recordEventAsync("error", map[string]any{"phase": "transfer", "error": err.Error()})
+							}
+							terminate("completed", "transferred")
+							return
+						}
 					}
 					if pendingHangupAfterTurn {
 						bytesPerSec := cat.OutputSampleRate * 2
@@ -1709,34 +1721,33 @@ func (rt *Runtime) RunSessionWithOptions(
 						}
 						_ = getProvSess().SendToolResult(fc, res)
 						recordSystemTool(fc, res, status, map[string]any{"updated": updates})
-					} else if fc.Name == "transferir_numero" {
-						targetNum, _ := fc.Args["numero"].(string)
-						motivo, _ := fc.Args["motivo"].(string)
-						if targetNum == "" {
-							targetNum = "atendente"
+					} else if isNumberTransferTool(fc.Name) {
+						// transfer_to_number: com regras configuradas, o destino vem da regra escolhida
+						// (nunca do modelo); sem regras, vale o número informado (modo legado).
+						reason, _ := fc.Args["reason"].(string)
+						if reason == "" {
+							reason, _ = fc.Args["motivo"].(string)
 						}
-						pendingTransferTarget = targetNum
-						res := map[string]any{
-							"success": true,
-							"message": fmt.Sprintf("transferência para %s iniciada com sucesso; despeça-se do Caller informando a transferência", targetNum),
+						transferReq, transferErr := resolveNumberTransfer(cfg, fc.Args, allVars)
+						res := map[string]any{}
+						status := "success"
+						extra := map[string]any{"reason": reason}
+						if transferErr != nil {
+							status = "error"
+							res["success"] = false
+							res["error"] = transferErr.Error()
+						} else {
+							pendingTransfer = &transferReq
+							res["success"] = true
+							res["message"] = "Transferência iniciada. Se ainda não avisou, diga ao Caller em uma frase curta que vai transferir e não diga mais nada."
+							extra["target"] = transferReq.Destination
+							extra["rule"] = transferReq.Condition
+							if len(transferReq.SIPHeaders) > 0 {
+								extra["sip_headers"] = transferReq.SIPHeaders
+							}
 						}
 						_ = getProvSess().SendToolResult(fc, res)
-						_ = rt.Store.RecordToolExecution(sessionCtx, store.ToolExecution{
-							OrganizationID:  orgID,
-							AgentID:         agentID,
-							ConversationID:  conv.ID,
-							ToolID:          nil,
-							ToolName:        fc.Name,
-							ProcedureID:     activeProcedureID,
-							Request:         mustJSON(fc.Args),
-							Response:        mustJSON(res),
-							Status:          "success",
-							ExecutionTimeMS: 0,
-						})
-						_ = sendJSON(serverMessage{Type: "tool_result", Text: fc.Name})
-						_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "tool_result", map[string]any{
-							"name": fc.Name, "target": targetNum, "reason": motivo, "status": "success",
-						})
+						recordSystemTool(fc, res, status, extra)
 					} else if fc.Name == "transfer_to_agent" || fc.Name == "transferir_agente" {
 						reason, _ := fc.Args["reason"].(string)
 						agentNum := 0
@@ -1886,15 +1897,8 @@ func (rt *Runtime) RunSessionWithOptions(
 									voice.ToolSpec{Name: "encerrar_conversa", Description: "Encerra a conversa com o Caller após se despedir cordialmente.", Parameters: []voice.Param{}},
 									voice.ToolSpec{Name: "end_call", Description: "Encerra a chamada telefônica imediatamente.", Parameters: []voice.Param{}},
 								)
-							} else if st == "transferir_numero" {
-								childToolSpecs = append(childToolSpecs, voice.ToolSpec{
-									Name:        "transferir_numero",
-									Description: "Transfere a chamada telefônica para outro número ou ramal.",
-									Parameters: []voice.Param{
-										{Name: "numero", Type: "string", Description: "Número de telefone de destino", Required: true},
-										{Name: "motivo", Type: "string", Description: "Motivo da transferência", Required: false},
-									},
-								})
+							} else if isNumberTransferTool(st) {
+								childToolSpecs = append(childToolSpecs, numberTransferSpecs(targetCfg)...)
 							} else if st == "transferir_agente" || st == "transfer_to_agent" {
 								tDesc := "Transfere a conversa em andamento para outro agente de IA especializado."
 								if targetCfg.SystemToolsConfig.TransferToAgent != nil && len(targetCfg.SystemToolsConfig.TransferToAgent.Transfers) > 0 {
