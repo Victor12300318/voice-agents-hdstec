@@ -352,6 +352,9 @@ func (rt *Runtime) prepareSession(
 			)
 		}
 	}
+	if prov != nil {
+		ps.toolSpecs = append(ps.toolSpecs, extraSystemToolSpecs(cfg, prov.Catalog())...)
+	}
 
 	var skillSummaries []voice.SkillSummary
 
@@ -713,6 +716,14 @@ func (rt *Runtime) RunSessionWithOptions(
 	var hallucinationWarnings int
 	var silenceTimer *time.Timer
 
+	// skip_turn: enquanto ativo (unix ms > agora), a fala do Agent é descartada até o Caller voltar a falar.
+	var skipTurnUntil atomic.Int64
+	var skipTurnSetAt time.Time
+	skipTurnActive := func() bool {
+		until := skipTurnUntil.Load()
+		return until != 0 && time.Now().UnixMilli() < until
+	}
+
 	// Estado dos Procedures ativos durante a chamada (ADR 0001 + regra dos 5 mais recentes da ElevenLabs)
 	var procMu sync.Mutex
 	var activeProcedureName string
@@ -826,6 +837,34 @@ func (rt *Runtime) RunSessionWithOptions(
 		})
 	}
 
+	// recordSystemTool registra a execução de uma System Tool local (tool_executions + timeline).
+	recordSystemTool := func(fc voice.ToolCall, res map[string]any, status string, extra map[string]any) {
+		procMu.Lock()
+		procID := activeProcedureID
+		procMu.Unlock()
+		_ = rt.Store.RecordToolExecution(sessionCtx, store.ToolExecution{
+			OrganizationID:  orgID,
+			AgentID:         agentID,
+			ConversationID:  conv.ID,
+			ToolID:          nil,
+			ToolName:        fc.Name,
+			ProcedureID:     procID,
+			Request:         mustJSON(fc.Args),
+			Response:        mustJSON(res),
+			Status:          status,
+			ExecutionTimeMS: 0,
+		})
+		_ = sendJSON(serverMessage{Type: "tool_result", Text: fc.Name})
+		payload := map[string]any{"name": fc.Name, "status": status}
+		for k, v := range extra {
+			payload[k] = v
+		}
+		if errMsg, ok := res["error"].(string); ok && errMsg != "" {
+			payload["error"] = errMsg
+		}
+		recordEventAsync("tool_result", payload)
+	}
+
 	resolveGuardianConfig := func() store.GuardianJevConfig {
 		g := store.GuardianJevConfig{
 			Enabled:                false,
@@ -891,7 +930,7 @@ func (rt *Runtime) RunSessionWithOptions(
 				}
 				switch ev.Type {
 				case voice.EventAudio:
-					if callEnding.Load() {
+					if callEnding.Load() || skipTurnActive() {
 						continue
 					}
 					if turnAgentAudioBytes == 0 {
@@ -923,6 +962,7 @@ func (rt *Runtime) RunSessionWithOptions(
 					}
 
 				case voice.EventCallerSpeechEnd:
+					skipTurnUntil.Store(0)
 					lastCallerSpeechEnd = time.Now()
 					turnAgentAudioBytes = 0
 					currentTurnAgentText.Reset()
@@ -934,6 +974,11 @@ func (rt *Runtime) RunSessionWithOptions(
 					normCaller := normalizeCallerTranscriptPT(ev.Text, cfg.Language)
 					trimmedCaller := strings.TrimSpace(normCaller)
 					if trimmedCaller != "" {
+						// Transcrições podem chegar atrasadas (fala anterior ao skip_turn); só libera
+						// a fala do Agent se o Caller falou depois de a pausa ter começado.
+						if time.Since(skipTurnSetAt) > 1500*time.Millisecond {
+							skipTurnUntil.Store(0)
+						}
 						guardianMu.Lock()
 						if silenceTimer != nil {
 							silenceTimer.Stop()
@@ -984,7 +1029,7 @@ func (rt *Runtime) RunSessionWithOptions(
 					}
 
 				case voice.EventAgentTranscript:
-					if callEnding.Load() {
+					if callEnding.Load() || skipTurnActive() {
 						continue
 					}
 					// Filtra frases automáticas em inglês ou vazamento de raciocínio markdown do modelo
@@ -1006,6 +1051,7 @@ func (rt *Runtime) RunSessionWithOptions(
 					if callEnding.Load() || pendingHangupAfterTurn {
 						continue
 					}
+					skipTurnUntil.Store(0)
 					playbackMu.Lock()
 					agentPlaybackEndsAt = time.Now()
 					playbackMu.Unlock()
@@ -1143,6 +1189,7 @@ func (rt *Runtime) RunSessionWithOptions(
 							if callEnding.Load() || sessionCtx.Err() != nil {
 								return
 							}
+							skipTurnUntil.Store(0)
 							guardianMu.Lock()
 							curMuteWarn := muteWarnings
 							muteWarnings++
@@ -1409,6 +1456,126 @@ func (rt *Runtime) RunSessionWithOptions(
 								terminate("completed", "agent_ended")
 							}()
 						}
+					} else if isSkipTurnTool(fc.Name) {
+						// skip_turn (padrão ElevenLabs): o Agent fica em silêncio até o Caller voltar a falar.
+						// Todo provider gera uma resposta após o resultado da tool; ela é descartada pelo runtime.
+						reason, _ := fc.Args["reason"].(string)
+						skipTurnSetAt = time.Now()
+						skipTurnUntil.Store(skipTurnSetAt.UnixMilli() + skipTurnMaxSuppressMS)
+						lastCallerSpeechEnd = time.Time{}
+						res := map[string]any{
+							"success":    true,
+							"instrucoes": "Turno pulado. Fique em silêncio absoluto: não diga nada agora e aguarde o cliente voltar a falar.",
+						}
+						_ = getProvSess().SendToolResult(fc, res)
+						recordSystemTool(fc, res, "success", map[string]any{"reason": reason})
+					} else if isLanguageDetectionTool(fc.Name) {
+						// language_detection: troca o idioma da conversa por instrução, sem reconectar a sessão
+						// (os modelos speech-to-speech são multilíngues nativamente).
+						requested, _ := fc.Args["language"].(string)
+						reason, _ := fc.Args["reason"].(string)
+						res := map[string]any{}
+						status := "success"
+						if lang, ok := resolveCatalogLanguage(cat, requested); ok {
+							previous := cfg.Language
+							cfg.Language = lang.ID
+							allVars["system__language"] = lang.ID
+							label := lang.Label
+							if label == "" {
+								label = lang.ID
+							}
+							res["success"] = true
+							res["language"] = lang.ID
+							res["instrucoes"] = fmt.Sprintf("Idioma da conversa alterado para %s (%s). A partir de agora fale e responda EXCLUSIVAMENTE nesse idioma; esta instrução substitui qualquer diretriz de idioma anterior. Continue o atendimento do ponto em que parou, sem comentar a troca.", label, lang.ID)
+							_ = sendJSON(serverMessage{Type: "language_changed", Text: lang.ID})
+							recordEventAsync("language_changed", map[string]any{"from": previous, "to": lang.ID, "reason": reason})
+						} else {
+							status = "error"
+							supported := make([]string, 0, len(cat.Languages))
+							for _, l := range cat.Languages {
+								supported = append(supported, l.ID)
+							}
+							res["success"] = false
+							res["error"] = fmt.Sprintf("Idioma %q não suportado. Continue no idioma atual (%s). Idiomas suportados: %s.", requested, cfg.Language, strings.Join(supported, ", "))
+						}
+						_ = getProvSess().SendToolResult(fc, res)
+						recordSystemTool(fc, res, status, map[string]any{"language": requested, "reason": reason})
+					} else if isDTMFTool(fc.Name) {
+						// play_keypad_touch_tone: tons DTMF in-band, sintetizados no áudio de saída do Agent.
+						tones, _ := fc.Args["dtmf_tones"].(string)
+						reason, _ := fc.Args["reason"].(string)
+						res := map[string]any{}
+						status := "success"
+						if pcm, dtmfErr := generateDTMF(tones, cat.OutputSampleRate); dtmfErr != nil {
+							status = "error"
+							res["success"] = false
+							res["error"] = dtmfErr.Error()
+						} else {
+							bPerSec := cat.OutputSampleRate * 2
+							if bPerSec <= 0 {
+								bPerSec = 48000
+							}
+							if turnAgentAudioBytes == 0 {
+								turnFirstAudioAt = time.Now()
+							}
+							turnAgentAudioBytes += len(pcm)
+							playbackMu.Lock()
+							if nowPlay := time.Now(); nowPlay.After(agentPlaybackEndsAt) {
+								agentPlaybackEndsAt = nowPlay
+							}
+							agentPlaybackEndsAt = agentPlaybackEndsAt.Add(time.Duration(float64(len(pcm)) / float64(bPerSec) * float64(time.Second)))
+							playbackMu.Unlock()
+							rec.AddAgentAudio(pcm)
+							chunk := (bPerSec / 10) &^ 1 // blocos de 100ms
+							var sendErr error
+							for off := 0; off < len(pcm) && sendErr == nil; off += chunk {
+								end := off + chunk
+								if end > len(pcm) {
+									end = len(pcm)
+								}
+								sendErr = sendBinary(pcm[off:end])
+							}
+							if sendErr != nil {
+								status = "error"
+								res["success"] = false
+								res["error"] = "falha ao enviar os tons para a ligação"
+							} else {
+								res["success"] = true
+								res["message"] = "Tons reproduzidos na ligação."
+							}
+						}
+						_ = getProvSess().SendToolResult(fc, res)
+						recordSystemTool(fc, res, status, map[string]any{"dtmf_tones": tones, "reason": reason})
+					} else if isUpdateStateTool(fc.Name) {
+						// update_state: o Agent atualiza Variables declaradas durante a conversa.
+						updates, ignored := stateUpdatesFromArgs(cfg.Variables, fc.Args)
+						res := map[string]any{}
+						status := "success"
+						if len(updates) == 0 {
+							status = "error"
+							res["success"] = false
+							res["error"] = "Nenhuma variável válida informada. Informe ao menos uma das variáveis declaradas do agente."
+						} else {
+							for k, v := range updates {
+								allVars[k] = v
+							}
+							res["success"] = true
+							res["updated"] = updates
+							varsCopy := make(map[string]string, len(allVars))
+							for k, v := range allVars {
+								varsCopy[k] = v
+							}
+							go func() {
+								rawVars, _ := json.Marshal(varsCopy)
+								_, _ = rt.Store.Pool.Exec(context.Background(), `UPDATE conversations SET variables = $3 WHERE organization_id = $1 AND id = $2`, orgID, conv.ID, rawVars)
+							}()
+							recordEventAsync("state_updated", map[string]any{"updated": updates})
+						}
+						if len(ignored) > 0 {
+							res["ignored"] = ignored
+						}
+						_ = getProvSess().SendToolResult(fc, res)
+						recordSystemTool(fc, res, status, map[string]any{"updated": updates})
 					} else if fc.Name == "transferir_numero" {
 						targetNum, _ := fc.Args["numero"].(string)
 						motivo, _ := fc.Args["motivo"].(string)
@@ -1616,6 +1783,7 @@ func (rt *Runtime) RunSessionWithOptions(
 								)
 							}
 						}
+						childToolSpecs = append(childToolSpecs, extraSystemToolSpecs(targetCfg, childCat)...)
 
 						if len(newEntryProcedures) > 0 {
 							childToolSpecs = append(childToolSpecs, voice.ToolSpec{

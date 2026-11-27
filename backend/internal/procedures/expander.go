@@ -14,7 +14,7 @@ import (
 
 // Suporta tanto o formato interno @[kind:id] quanto a sintaxe oficial da ElevenLabs [tool id="..."], [kb id="..."], [procedure id="..."], [system_tool id="..."]
 var (
-	refTokenRe      = regexp.MustCompile(`@\[(tool|procedure|knowledge|system_tool):([^\]]+)\]`)
+	refTokenRe       = regexp.MustCompile(`@\[(tool|procedure|knowledge|system_tool):([^\]]+)\]`)
 	elevenRefTokenRe = regexp.MustCompile(`\[(tool|kb|knowledge|procedure|system_tool)\s+id="([^"]+)"\]`)
 )
 
@@ -184,6 +184,11 @@ func (e *Expander) ExpandProcedure(ctx context.Context, orgID, agentID string, p
 	allowedTools := map[string]bool{
 		"encerrar_conversa": true,
 		"transferir_numero": true,
+		// System Tools locais do runtime (padrão ElevenLabs), nos dois nomes expostos ao modelo.
+		"pular_vez": true, "skip_turn": true,
+		"detectar_idioma": true, "language_detection": true,
+		"reproduzir_dtmf": true, "play_keypad_touch_tone": true,
+		"atualizar_estado": true, "update_state": true,
 	}
 	visited := map[string]bool{p.ID: true}
 	var toolPolicies map[string]ToolExecutionPolicy
