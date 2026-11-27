@@ -337,7 +337,7 @@ export default function AgentVersioningPanel({
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 text-zinc-800 border border-zinc-200">
                 <GitBranch className="w-3.5 h-3.5" />
-                ElevenLabs Agent Versioning
+                Controle de versão
               </span>
               <h2 className="text-xl font-bold text-zinc-950">
                 Experimente configurações com segurança usando branches, versões e divisão de tráfego

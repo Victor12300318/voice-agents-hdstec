@@ -32,6 +32,7 @@ import AnalyticsPage from './pages/Analytics'
 import SettingsPage from './pages/Settings'
 import MembersPage from './pages/Members'
 import PhoneNumbersPage from './pages/PhoneNumbers'
+import BrandLogo, { BRAND_NAME } from './components/BrandLogo'
 
 const ORB_GRADIENTS = [
   'from-indigo-500 via-purple-400 to-sky-300',
@@ -152,10 +153,9 @@ export default function App() {
           >
             <NavLink
               to="/agents"
-              className="flex items-center gap-1.5 font-bold text-sm tracking-tight text-zinc-950"
+              className="flex items-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
             >
-              <span className="font-black text-base leading-none">II</span>
-              {!sidebarCollapsed && <span>ElevenLabs</span>}
+              <BrandLogo collapsed={sidebarCollapsed} />
             </NavLink>
           </div>
 
@@ -435,7 +435,7 @@ export default function App() {
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-5 h-5 rounded-md bg-gradient-to-tr from-sky-500 via-emerald-400 to-amber-300 flex-shrink-0 shadow-2xs" />
             {!sidebarCollapsed && (
-              <span className="text-xs font-semibold text-zinc-800 truncate">ElevenAgents</span>
+              <span className="text-xs font-semibold text-zinc-800 truncate">{BRAND_NAME}</span>
             )}
           </div>
         </div>

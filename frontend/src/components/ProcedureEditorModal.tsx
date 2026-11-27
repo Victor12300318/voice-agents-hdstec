@@ -446,7 +446,7 @@ export default function ProcedureEditorModal({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-zinc-900">
-                {initialSkill ? `Editar Procedure: ${initialSkill.name}` : 'Novo Procedure (ElevenLabs Style)'}
+                {initialSkill ? `Editar Procedure: ${initialSkill.name}` : 'Novo procedimento'}
               </h2>
               {isSubProcedure && (
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-700 border border-cyan-200">

@@ -172,7 +172,7 @@ export default function SkillsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 flex items-center gap-2">
             <Sparkles className="w-6 h-6 text-zinc-700" />
-            Procedimentos (ElevenLabs Workspace)
+            Procedimentos
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
             Editor estilo Notion com pílulas atômicas inline, menu de comando <code className="font-mono">/</code> em dois níveis, propriedades (<code className="font-mono">Diretrizes</code>, <code className="font-mono">Usado por</code>, <code className="font-mono">Usa</code>, <code className="font-mono">Acionar</code>) e Structured Procedures.
@@ -191,7 +191,7 @@ export default function SkillsPage() {
               }`}
             >
               <PanelLeft className="w-3.5 h-3.5" />
-              Workspace ElevenLabs
+              Editor
             </button>
             <button
               type="button"

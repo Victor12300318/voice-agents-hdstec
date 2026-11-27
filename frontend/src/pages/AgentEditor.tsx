@@ -11,6 +11,7 @@ import ElevenToolsPanel from '../components/ElevenToolsPanel'
 import ElevenToolDrawer, { type ToolCategory } from '../components/ElevenToolDrawer'
 import AgentVersioningPanel from '../components/AgentVersioningPanel'
 import PostCallPanel from '../components/PostCallPanel'
+import BrandLogo from '../components/BrandLogo'
 import { AnimatePresence, motion } from 'motion/react'
 import { haptic, springTabPill, transitionPage } from '../components/motion'
 import {
@@ -994,9 +995,11 @@ export default function AgentEditor() {
               sidebarCollapsed ? 'justify-center py-1.5' : 'px-2 py-1.5 justify-between'
             }`}
           >
-            <Link to="/agents" className="flex items-center gap-2 font-bold text-sm tracking-tight text-zinc-950">
-              <span className="font-black text-base leading-none">II</span>
-              {!sidebarCollapsed && <span>ElevenAgents</span>}
+            <Link
+              to="/agents"
+              className="flex items-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+            >
+              <BrandLogo collapsed={sidebarCollapsed} />
             </Link>
           </div>
 
@@ -1706,7 +1709,7 @@ export default function AgentEditor() {
                       <div>
                         <h3 className="text-[13px] font-semibold text-zinc-900">Vozes</h3>
                         <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-                          Selecione as vozes da ElevenLabs que você deseja usar para o agente.
+                          Selecione a voz que o agente usa nas conversas.
                         </p>
                       </div>
                       <div className="flex items-center gap-1 flex-shrink-0">

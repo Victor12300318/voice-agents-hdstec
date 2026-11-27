@@ -105,7 +105,7 @@ export default function AnalyticsPage() {
             Voice Providers Suportados
           </h3>
           <p className="text-xs text-zinc-500 mb-6">
-            Características dos motores de voz integrados ao Voice Agent Runtime.
+            Características dos motores de voz integrados ao Inexx Agents.
           </p>
 
           <div className="space-y-4">

@@ -1,9 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { motion } from 'motion/react'
-import { AudioWaveform } from 'lucide-react'
 import { api } from '../api'
 import Button from '../components/Button'
+import BrandLogo from '../components/BrandLogo'
 import { springSnappy } from '../components/motion'
+
+// A marca entra como "IA" e se abre em "Inexx Agents" logo depois: o único movimento da tela.
+function LoginBrand() {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setOpen(true), 380)
+    return () => clearTimeout(timer)
+  }, [])
+  return <BrandLogo collapsed={!open} size={28} />
+}
 
 export default function Login({ onLogin }: { onLogin: () => void }) {
   const [email, setEmail] = useState('')
@@ -35,11 +45,10 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
         className="w-full max-w-sm bg-white border border-zinc-200/80 rounded-2xl shadow-[var(--shadow-modal)] p-8 space-y-6"
       >
         <div className="flex flex-col items-center gap-3 text-center">
-          <div className="w-11 h-11 rounded-xl bg-zinc-900 text-white flex items-center justify-center shadow-sm">
-            <AudioWaveform className="w-5 h-5" />
-          </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-display">Voice Agent Runtime</h1>
+            <h1>
+              <LoginBrand />
+            </h1>
             <p className="text-sm text-zinc-500 mt-1">Entre para configurar e testar seus agentes.</p>
           </div>
         </div>
