@@ -42,6 +42,10 @@ var SystemNames = []string{
 	"system__timezone",
 	"system__call_sid",
 	"system__conversation_id",
+	// Nomes do padrão ElevenLabs, para prompts e procedimentos migrados funcionarem sem edição.
+	"system__time",
+	"system__time_utc",
+	"system__current_agent_id",
 }
 
 func IsSystem(name string) bool {
@@ -73,6 +77,9 @@ func System(now time.Time, loc *time.Location, conversationID string) map[string
 		"dia_semana":              dias[t.Weekday()],
 		"id_conversa":             conversationID,
 		"system__conversation_id": conversationID,
+		// Data e hora do início da conversa no fuso do Agent, legível (ex.: "sexta-feira, 27/11/2026 18:02").
+		"system__time":     dias[t.Weekday()] + ", " + t.Format("02/01/2006 15:04"),
+		"system__time_utc": now.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -84,6 +91,7 @@ func SystemForCall(
 ) map[string]string {
 	m := System(now, loc, conversationID)
 	m["system__agent_id"] = agentID
+	m["system__current_agent_id"] = agentID
 	m["system__caller_id"] = callerID
 	m["system__called_number"] = calledNumber
 	m["system__call_sid"] = callSid
