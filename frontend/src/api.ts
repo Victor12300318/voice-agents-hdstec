@@ -382,6 +382,7 @@ export type SystemToolsConfig = {
   call_limits?: CallLimitsConfig
   /** O prompt leva só o índice dos procedimentos; cada um é carregado quando acionado. */
   procedures_on_demand?: boolean
+  knowledge_rag?: boolean
   conversation_flow?: ConversationFlowConfig
   transfer_to_number?: TransferToNumberToolConfig
   post_call?: PostCallConfig

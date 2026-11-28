@@ -16,6 +16,7 @@ import (
 
 	"voiceagent/internal/billing"
 	"voiceagent/internal/guardian"
+	"voiceagent/internal/knowledge"
 	"voiceagent/internal/procedures"
 	"voiceagent/internal/recording"
 	"voiceagent/internal/store"
@@ -72,6 +73,8 @@ type preparedSession struct {
 	mcpSessions           map[string]*tools.MCPSession
 	mcpBindings           map[string]mcpToolBinding
 	deferredEvents        []deferredConvEvent
+	// ragKBIDs: Knowledge Bases atendidas por busca (opção knowledge_rag do Agent).
+	ragKBIDs []string
 }
 
 func (ps *preparedSession) cleanup() {
@@ -283,7 +286,16 @@ func (rt *Runtime) prepareSession(
 		}
 	}
 
+	ragTexts := []string{systemPrompt, rawRenderedPrompt}
+	for _, p := range ps.activeProcedures {
+		ragTexts = append(ragTexts, p.Content)
+	}
+	ps.ragKBIDs = rt.ragKnowledgeBases(ctx, orgID, cfg.SystemToolsConfig.KnowledgeRAG, ragTexts...)
+	if len(ps.ragKBIDs) > 0 {
+		ps.toolSpecs = append(ps.toolSpecs, knowledgeSearchSpec())
+	}
 	procExpander := procedures.NewExpander(rt.Store)
+	procExpander.KnowledgeText = rt.knowledgeTextResolver(func() bool { return len(ps.ragKBIDs) > 0 })
 	systemPrompt = procExpander.ExpandInlineReferences(ctx, orgID, systemPrompt, ps.procsMap, ps.promptReferencedTools)
 	reasonerPrompt := procExpander.ExpandInlineReferences(ctx, orgID, rawRenderedPrompt, ps.procsMap, ps.promptReferencedTools)
 
@@ -594,7 +606,11 @@ func (rt *Runtime) RunSessionWithOptions(
 	}
 
 	executor := tools.NewExecutor(rt.HTTPClient)
+	// ragKBIDs/ragEnabled mudam quando a conversa é transferida para outro Agent.
+	var ragKBIDs []string
+	var ragEnabled atomic.Bool
 	procExpander := procedures.NewExpander(rt.Store)
+	procExpander.KnowledgeText = rt.knowledgeTextResolver(ragEnabled.Load)
 
 	// 2. Consome sessão pré-aquecida durante o webhook da telefonia (se disponível) ou prepara/conecta agora
 	var ps *preparedSession
@@ -643,6 +659,8 @@ func (rt *Runtime) RunSessionWithOptions(
 	activeProcedures := ps.activeProcedures
 	entryProcedures := ps.entryProcedures
 	promptReferencedTools := ps.promptReferencedTools
+	ragKBIDs = ps.ragKBIDs
+	ragEnabled.Store(len(ragKBIDs) > 0)
 	registeredTools := ps.registeredTools
 	mcpSessions := ps.mcpSessions
 	mcpBindings := ps.mcpBindings
@@ -859,7 +877,7 @@ func (rt *Runtime) RunSessionWithOptions(
 	// que ele cita diretamente. No GPT-Live o texto também entra nas instruções do Reasoner,
 	// porque cada consulta a ele recomeça das instruções.
 	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(entryProcedures) > 0
-	pointerExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true}
+	pointerExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
 	loadedProcIDs := make(map[string]bool)
 	var loadedProcTexts []string
 	loadProcedureOnDemand := func(target store.ProcedureSnapshot) string {
@@ -1719,6 +1737,17 @@ func (rt *Runtime) RunSessionWithOptions(
 						continue
 					}
 
+					if fc.Name == knowledge.ToolName {
+						question, _ := fc.Args["pergunta"].(string)
+						found := rt.Knowledge.Search(sessionCtx, orgID, ragKBIDs, question)
+						res := map[string]any{"success": true, "resultados": found.Text}
+						_ = getProvSess().SendToolResult(fc, res)
+						recordSystemTool(fc, res, "success", map[string]any{
+							"trechos": found.Hits, "caracteres": len(found.Text), "busca": found.Mode, "ms": found.ElapsedMS,
+						})
+						continue
+					}
+
 					if fc.Name == "encerrar_conversa" || fc.Name == "end_call" {
 						res := map[string]any{"success": true}
 						_ = rt.Store.RecordToolExecution(sessionCtx, store.ToolExecution{
@@ -2058,9 +2087,19 @@ func (rt *Runtime) RunSessionWithOptions(
 								}
 							}
 						}
+						parentRAGKBIDs := ragKBIDs
+						childRAGTexts := []string{childPrompt}
+						for _, p := range newActiveProcedures {
+							childRAGTexts = append(childRAGTexts, p.Content)
+						}
+						ragKBIDs = rt.ragKnowledgeBases(sessionCtx, orgID, targetCfg.SystemToolsConfig.KnowledgeRAG, childRAGTexts...)
+						ragEnabled.Store(len(ragKBIDs) > 0)
 						childPrompt = procExpander.ExpandInlineReferences(sessionCtx, orgID, childPrompt, newProcsMap, nil)
 
 						var childToolSpecs []voice.ToolSpec
+						if len(ragKBIDs) > 0 {
+							childToolSpecs = append(childToolSpecs, knowledgeSearchSpec())
+						}
 						newRegisteredTools := make(map[string]store.Tool)
 						newMCPSessions := make(map[string]*tools.MCPSession)
 						newMCPBindings := make(map[string]mcpToolBinding)
@@ -2153,6 +2192,8 @@ func (rt *Runtime) RunSessionWithOptions(
 									ms.Close()
 								}
 							}
+							ragKBIDs = parentRAGKBIDs
+							ragEnabled.Store(len(ragKBIDs) > 0)
 							errRes := map[string]any{"success": false, "error": fmt.Sprintf("falha ao conectar ao agente %s: %v", targetAgent.Name, err)}
 							_ = getProvSess().SendToolResult(fc, errRes)
 							continue

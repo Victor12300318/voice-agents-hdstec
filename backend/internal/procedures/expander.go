@@ -179,6 +179,30 @@ type Expander struct {
 	// texto copiado para dentro. Usado no carregamento sob demanda, em que cada Procedure é
 	// entregue ao modelo uma única vez.
 	PointerRefs bool
+	// KnowledgeText, quando definido, pode substituir o texto completo de uma Knowledge Base
+	// (busca/RAG). Se devolver false, a base entra inteira como antes.
+	KnowledgeText func(ctx context.Context, orgID, kbID string) (string, bool)
+}
+
+// ReferencedKnowledgeIDs lista as Knowledge Bases citadas nos textos, sem repetir.
+func ReferencedKnowledgeIDs(texts ...string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(kind, id string) {
+		if normalizeKind(kind) == "knowledge" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, t := range texts {
+		for _, m := range refTokenRe.FindAllStringSubmatch(t, -1) {
+			add(m[1], m[2])
+		}
+		for _, m := range elevenRefTokenRe.FindAllStringSubmatch(t, -1) {
+			add(m[1], m[2])
+		}
+	}
+	return out
 }
 
 // pointerRefPrefix marca, no mapa visited, os Procedures referenciados em modo ponteiro.
@@ -366,6 +390,11 @@ func (e *Expander) expandContent(
 			return fmt.Sprintf("\n--- PROCEDIMENTO INCLUÍDO: %s ---\n%s\n--- FIM DO PROCEDIMENTO %s ---\n", subProc.Name, subContent, subProc.Name)
 
 		case "knowledge":
+			if e.KnowledgeText != nil {
+				if text, ok := e.KnowledgeText(ctx, orgID, id); ok {
+					return text
+				}
+			}
 			if e.Store == nil {
 				return rawMatch
 			}

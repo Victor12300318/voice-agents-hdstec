@@ -164,3 +164,27 @@ func (s *Store) GetKnowledgeBaseFullText(ctx context.Context, orgID, kbID string
 	}
 	return b.String(), nil
 }
+
+// KnowledgeBaseRef identifica uma Knowledge Base de qualquer Organization.
+type KnowledgeBaseRef struct {
+	OrganizationID string
+	ID             string
+}
+
+// ListKnowledgeBaseRefs lista todas as Knowledge Bases (usado para indexá-las ao subir o servidor).
+func (s *Store) ListKnowledgeBaseRefs(ctx context.Context) ([]KnowledgeBaseRef, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT organization_id, id FROM knowledge_bases`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []KnowledgeBaseRef
+	for rows.Next() {
+		var r KnowledgeBaseRef
+		if err := rows.Scan(&r.OrganizationID, &r.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

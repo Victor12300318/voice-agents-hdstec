@@ -105,6 +105,9 @@ type SystemToolsConfig struct {
 	// ProceduresOnDemand: o prompt leva só o índice (nome + gatilho) e cada Procedure é
 	// carregado quando acionado, em vez de todos irem inteiros em toda consulta ao modelo.
 	ProceduresOnDemand bool                        `json:"procedures_on_demand,omitempty"`
+	// KnowledgeRAG: Knowledge Bases grandes não vão inteiras no prompt; o modelo consulta os
+	// trechos relevantes pela ferramenta consultar_base_conhecimento.
+	KnowledgeRAG       bool                        `json:"knowledge_rag,omitempty"`
 	CallLimits         *CallLimitsConfig           `json:"call_limits,omitempty"`
 	ConversationFlow   *ConversationFlowConfig     `json:"conversation_flow,omitempty"`
 	TransferToNumber   *TransferToNumberToolConfig `json:"transfer_to_number,omitempty"`

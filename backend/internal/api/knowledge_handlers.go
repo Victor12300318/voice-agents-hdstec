@@ -91,6 +91,7 @@ func (s *Server) updateKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 		s.notFoundOr(w, r, err)
 		return
 	}
+	s.reindexKnowledgeBase(orgID, id)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -133,7 +134,15 @@ func (s *Server) addDocument(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.reindexKnowledgeBase(orgID, kbID)
 	writeJSON(w, http.StatusCreated, doc)
+}
+
+// reindexKnowledgeBase refaz, em segundo plano, o índice de busca da base alterada.
+func (s *Server) reindexKnowledgeBase(orgID, kbID string) {
+	if s.Runtime != nil && s.Runtime.Knowledge != nil {
+		s.Runtime.Knowledge.Refresh(orgID, kbID)
+	}
 }
 
 func (s *Server) deleteDocument(w http.ResponseWriter, r *http.Request) {
@@ -148,5 +157,6 @@ func (s *Server) deleteDocument(w http.ResponseWriter, r *http.Request) {
 		s.notFoundOr(w, r, err)
 		return
 	}
+	s.reindexKnowledgeBase(orgID, kbID)
 	w.WriteHeader(http.StatusNoContent)
 }

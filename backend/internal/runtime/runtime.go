@@ -15,6 +15,7 @@ import (
 
 	"voiceagent/internal/auth"
 	"voiceagent/internal/guardian"
+	"voiceagent/internal/knowledge"
 	"voiceagent/internal/storage"
 	"voiceagent/internal/store"
 	"voiceagent/internal/variables"
@@ -41,6 +42,7 @@ type Runtime struct {
 	HTTPClient   *http.Client
 	Guardian     *guardian.Evaluator
 	PostCall     *PostCallAnalyzer
+	Knowledge    *knowledge.Service
 	Log          *slog.Logger
 	prefetchMu   sync.Mutex
 	prefetchByID map[string]*initiationPrefetchEntry

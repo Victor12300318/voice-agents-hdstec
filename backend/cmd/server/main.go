@@ -19,6 +19,7 @@ import (
 	"voiceagent/internal/auth"
 	"voiceagent/internal/config"
 	"voiceagent/internal/guardian"
+	"voiceagent/internal/knowledge"
 	"voiceagent/internal/runtime"
 	"voiceagent/internal/storage"
 	"voiceagent/internal/store"
@@ -142,6 +143,20 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		},
 		Log: log,
 	}
+
+	// Busca nas Knowledge Bases (RAG). Sem a chave do Google a busca funciona só por palavras.
+	rt.Knowledge = &knowledge.Service{Source: st, Log: log}
+	if cfg.GeminiAPIKey != "" {
+		rt.Knowledge.Embedder = &knowledge.GeminiEmbedder{
+			HTTPClient: &http.Client{Timeout: 60 * time.Second},
+			APIKey:     cfg.GeminiAPIKey,
+		}
+	}
+	go func() {
+		warmCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		rt.Knowledge.WarmAll(warmCtx)
+	}()
 
 	srv := &api.Server{
 		Store:             st,

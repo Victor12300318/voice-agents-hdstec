@@ -2113,6 +2113,26 @@ export default function AgentEditor() {
                   }
                 />
               </div>
+              <div className="bg-white border border-zinc-200 rounded-2xl p-6 flex items-start justify-between gap-6">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-zinc-950">Consultar bases de conhecimento por busca</h3>
+                  <p className="text-xs text-black/[0.53] mt-0.5 max-w-[560px]">
+                    Desligado, cada base citada no prompt ou em um procedimento vai inteira para o modelo. Ligado, as
+                    bases grandes ficam de fora: o modelo recebe só as seções curtas e busca o restante quando precisa
+                    (por exemplo, a linha da tabela com o código de uma especialidade). Bases pequenas continuam indo
+                    inteiras. Teste na Pré-visualização antes de publicar.
+                  </p>
+                </div>
+                <Toggle
+                  label="Consultar bases de conhecimento por busca"
+                  checked={Boolean(form.system_tools_config?.knowledge_rag)}
+                  onChange={(on) =>
+                    updateFormField({
+                      system_tools_config: { ...(form.system_tools_config || {}), knowledge_rag: on },
+                    })
+                  }
+                />
+              </div>
               <div className="flex justify-end -mt-2">
                 <Button size="sm" type="button" disabled={saving} onClick={() => saveDraft()}>
                   {saving ? 'Salvando…' : 'Salvar fluxo e limites'}
