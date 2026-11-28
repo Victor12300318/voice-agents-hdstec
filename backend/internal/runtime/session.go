@@ -809,6 +809,10 @@ func (rt *Runtime) RunSessionWithOptions(
 		}
 	}
 
+	// Carregamento sob demanda: como uma skill, o Procedure só chega ao modelo quando ele mesmo
+	// pede por ativar_procedure. Nada é carregado por palavra-chave nem por ser citado em outro.
+	onDemandProcedures := cfg.SystemToolsConfig.OnDemandProcedures() && len(entryProcedures) > 0
+
 	var activateProcedure func(targetProc store.ProcedureSnapshot) (procedures.ActivatedProcedure, bool, error)
 	activateProcedure = func(targetProc store.ProcedureSnapshot) (procedures.ActivatedProcedure, bool, error) {
 		expanded, err := procExpander.ExpandProcedure(sessionCtx, orgID, agentID, targetProc, procsMap)
@@ -858,6 +862,9 @@ func (rt *Runtime) RunSessionWithOptions(
 			Content: targetProc.Content,
 		}, procsMap, nil, nil)
 		for _, subRef := range meta.ReferencedProcedureIDs {
+			if onDemandProcedures {
+				break // o citado só é ativado quando o modelo pedir
+			}
 			for _, cand := range activeProcedures {
 				if cand.ID == subRef || strings.EqualFold(strings.TrimSpace(cand.Name), strings.TrimSpace(subRef)) {
 					procMu.Lock()
@@ -873,10 +880,9 @@ func (rt *Runtime) RunSessionWithOptions(
 		return expanded, newlyActivated, nil
 	}
 
-	// Carregamento sob demanda: cada Procedure é entregue ao modelo uma única vez, junto com os
-	// que ele cita diretamente. No GPT-Live o texto também entra nas instruções do Reasoner,
-	// porque cada consulta a ele recomeça das instruções.
-	onDemandProcedures := cfg.SystemToolsConfig.OnDemandProcedures() && len(entryProcedures) > 0
+	// Cada Procedure é entregue ao modelo uma única vez; os que ele cita ficam como ponteiro
+	// (nome) e só são carregados se o modelo pedir. No GPT-Live o texto também entra nas
+	// instruções do Reasoner, porque cada consulta a ele recomeça das instruções.
 	pointerExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
 	inPromptExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, RefsInPrompt: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
 	loadedProcIDs := make(map[string]bool)
@@ -885,13 +891,13 @@ func (rt *Runtime) RunSessionWithOptions(
 		procMu.Lock()
 		defer procMu.Unlock()
 		var fresh strings.Builder
-		add := func(p store.ProcedureSnapshot) []string {
+		add := func(p store.ProcedureSnapshot) {
 			if loadedProcIDs[p.ID] {
-				return nil
+				return
 			}
 			exp, err := pointerExpander.ExpandProcedure(sessionCtx, orgID, agentID, p, procsMap)
 			if err != nil {
-				return nil
+				return
 			}
 			loadedProcIDs[p.ID] = true
 			block := fmt.Sprintf("### PROCEDIMENTO: %q\n- Quando aplicar: %s\n%s\n", p.Name, p.Trigger, exp.ExpandedContent)
@@ -903,13 +909,8 @@ func (rt *Runtime) RunSessionWithOptions(
 					activeAllowedTools[k] = true
 				}
 			}
-			return exp.ReferencedProcedureIDs
 		}
-		for _, refID := range add(target) {
-			if rp, ok := procsMap[refID]; ok {
-				add(rp)
-			}
-		}
+		add(target)
 		if fresh.Len() == 0 {
 			return ""
 		}
@@ -1268,7 +1269,8 @@ func (rt *Runtime) RunSessionWithOptions(
 					recordEventAsync("caller_transcript", map[string]any{"text": normCaller})
 
 					// Avaliação automática em tempo real dos gatilhos (Triggers) dos procedimentos a partir da fala do Caller
-					if trimmedCaller != "" && len(activeProcedures) > 0 {
+					// Sob demanda não há ativação por palavra-chave: quem decide é o modelo.
+					if trimmedCaller != "" && len(activeProcedures) > 0 && !onDemandProcedures {
 						guardianMu.Lock()
 						turnCallerText := lastCallerTurnText
 						guardianMu.Unlock()
@@ -1279,13 +1281,6 @@ func (rt *Runtime) RunSessionWithOptions(
 							procMu.Unlock()
 							if !already {
 								_, _, _ = activateProcedure(mp)
-							}
-							// GPT-Live: adianta o carregamento para o Reasoner já receber o Procedure
-							// na primeira consulta, sem gastar uma ida e volta em ativar_procedure.
-							if onDemandProcedures {
-								if _, ok := getProvSess().(voice.ReasonerPromptUpdater); ok {
-									_ = loadProcedureOnDemand(mp)
-								}
 							}
 						}
 					}
@@ -2284,7 +2279,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									procMu.Lock()
 									already := activatedProcIDs[p.ID]
 									procMu.Unlock()
-									if !already {
+									if !already && !onDemandProcedures {
 										_, _, _ = activateProcedure(p)
 									}
 								}
@@ -2384,7 +2379,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									procMu.Lock()
 									already := activatedProcIDs[p.ID]
 									procMu.Unlock()
-									if !already {
+									if !already && !onDemandProcedures {
 										_, _, _ = activateProcedure(p)
 									}
 								}
