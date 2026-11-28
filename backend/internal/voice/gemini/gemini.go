@@ -124,9 +124,9 @@ func (p *Provider) Connect(ctx context.Context, cfg voice.SessionConfig) (voice.
 	if strings.Contains(cfg.Model, "extended-thinking") {
 		level := genai.ThinkingLevelMedium
 		switch strings.ToUpper(cfg.ThinkingLevel) {
-		case "LOW":
+		case "LOW", "NONE", "MINIMAL":
 			level = genai.ThinkingLevelLow
-		case "HIGH":
+		case "HIGH", "XHIGH":
 			level = genai.ThinkingLevelHigh
 		}
 		conf.ThinkingConfig = &genai.ThinkingConfig{

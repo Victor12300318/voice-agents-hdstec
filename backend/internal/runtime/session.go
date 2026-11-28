@@ -363,7 +363,7 @@ func (rt *Runtime) prepareSession(
 	}
 
 	var skillSummaries []voice.SkillSummary
-	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(ps.entryProcedures) > 0
+	onDemandProcedures := cfg.SystemToolsConfig.OnDemandProcedures() && len(ps.entryProcedures) > 0
 
 	// Cada Procedure entra uma única vez no prompt. Antes, o texto de um Procedure citado (e das
 	// bases que ele cita) era copiado para dentro de cada Procedure que o referenciava e repetido
@@ -469,7 +469,7 @@ func (rt *Runtime) prepareSession(
 		ProceduresOnDemand: onDemandProcedures,
 		FirstMessage:       firstMessage,
 		DeferFirstMessage:  deferFirstMessage,
-		ThinkingLevel:      "",
+		ThinkingLevel:      cfg.SystemToolsConfig.ReasoningEffort,
 		Tools:              ps.toolSpecs,
 	})
 	if err != nil {
@@ -876,7 +876,7 @@ func (rt *Runtime) RunSessionWithOptions(
 	// Carregamento sob demanda: cada Procedure é entregue ao modelo uma única vez, junto com os
 	// que ele cita diretamente. No GPT-Live o texto também entra nas instruções do Reasoner,
 	// porque cada consulta a ele recomeça das instruções.
-	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(entryProcedures) > 0
+	onDemandProcedures := cfg.SystemToolsConfig.OnDemandProcedures() && len(entryProcedures) > 0
 	pointerExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
 	inPromptExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, RefsInPrompt: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
 	loadedProcIDs := make(map[string]bool)

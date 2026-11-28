@@ -2105,7 +2105,7 @@ export default function AgentEditor() {
                 </div>
                 <Toggle
                   label="Carregar procedimentos sob demanda"
-                  checked={Boolean(form.system_tools_config?.procedures_on_demand)}
+                  checked={form.system_tools_config?.procedures_on_demand !== false}
                   onChange={(on) =>
                     updateFormField({
                       system_tools_config: { ...(form.system_tools_config || {}), procedures_on_demand: on },

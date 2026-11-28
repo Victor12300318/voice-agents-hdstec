@@ -101,10 +101,16 @@ type CallLimitsConfig struct {
 	BusyMessage string `json:"busy_message,omitempty"`
 }
 
+// OnDemandProcedures diz se os Procedures são carregados sob demanda (padrão: sim).
+func (c SystemToolsConfig) OnDemandProcedures() bool {
+	return c.ProceduresOnDemand == nil || *c.ProceduresOnDemand
+}
+
 type SystemToolsConfig struct {
 	// ProceduresOnDemand: o prompt leva só o índice (nome + gatilho) e cada Procedure é
 	// carregado quando acionado, em vez de todos irem inteiros em toda consulta ao modelo.
-	ProceduresOnDemand bool                        `json:"procedures_on_demand,omitempty"`
+	// Ligado por padrão: só um false explícito desliga (nil = ligado).
+	ProceduresOnDemand *bool                       `json:"procedures_on_demand,omitempty"`
 	// KnowledgeRAG: Knowledge Bases grandes não vão inteiras no prompt; o modelo consulta os
 	// trechos relevantes pela ferramenta consultar_base_conhecimento.
 	KnowledgeRAG       bool                        `json:"knowledge_rag,omitempty"`
