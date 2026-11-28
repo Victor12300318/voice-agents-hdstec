@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -28,11 +29,15 @@ type Server struct {
 	JambonzAPIKey     string
 	JambonzAccountSid string
 	PublicWSURL       string
+	// TokenLookup substitui a consulta de tokens de API nos testes.
+	TokenLookup func(ctx context.Context, value string) (store.APIToken, error)
+	mux         http.Handler
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	protected := func(h http.HandlerFunc) http.Handler { return s.Sessions.Require(h) }
+	protected := func(h http.HandlerFunc) http.Handler { return s.requireAuth(h) }
+	s.mux = mux
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -64,6 +69,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/agents/{id}/deployments", protected(s.listBranches))
 	mux.Handle("POST /api/agents/{id}/deployments", protected(s.deployTraffic))
 	mux.Handle("POST /api/agents/{id}/initiation-webhook/test", protected(s.testInitiationWebhook))
+
+	// Tokens de API (gestão só pelo painel) e servidor MCP
+	mux.Handle("GET /api/tokens", s.requirePanel(http.HandlerFunc(s.listAPITokens)))
+	mux.Handle("POST /api/tokens", s.requirePanel(http.HandlerFunc(s.createAPIToken)))
+	mux.Handle("DELETE /api/tokens/{id}", s.requirePanel(http.HandlerFunc(s.revokeAPIToken)))
+	mux.HandleFunc("POST /api/mcp", s.handleMCP)
 
 	// Ferramentas (Tools) da Organization
 	mux.Handle("GET /api/tools", protected(s.listTools))

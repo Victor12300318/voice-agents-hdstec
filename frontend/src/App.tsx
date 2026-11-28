@@ -15,6 +15,7 @@ import {
   Search,
   AudioWaveform,
   PhoneCall,
+  KeyRound,
   PanelLeft,
   MoreHorizontal,
 } from 'lucide-react'
@@ -32,6 +33,7 @@ import AnalyticsPage from './pages/Analytics'
 import SettingsPage from './pages/Settings'
 import MembersPage from './pages/Members'
 import PhoneNumbersPage from './pages/PhoneNumbers'
+import ApiTokensPage from './pages/ApiTokens'
 import BrandLogo, { BRAND_NAME } from './components/BrandLogo'
 
 const ORB_GRADIENTS = [
@@ -117,6 +119,7 @@ export default function App() {
 
   const deployItems = [
     { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
+    { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
     { label: 'Configurações', path: '/organization/settings', icon: Settings },
   ]
 
@@ -129,6 +132,7 @@ export default function App() {
     if (location.pathname.startsWith('/conversations')) return 'Conversas'
     if (location.pathname.startsWith('/analytics')) return 'Analytics'
     if (location.pathname.startsWith('/phone-numbers')) return 'Telefonia'
+    if (location.pathname.startsWith('/organization/tokens')) return 'Tokens de API'
     if (location.pathname.startsWith('/organization/members')) return 'Usuários'
     if (location.pathname.startsWith('/organization/settings')) return 'Configurações'
     return 'Agentes'
@@ -501,6 +505,7 @@ export default function App() {
                 <Route path="/analytics" element={<AnalyticsPage />} />
                 <Route path="/organization/settings" element={<SettingsPage />} />
                 <Route path="/organization/members" element={<MembersPage />} />
+                <Route path="/organization/tokens" element={<ApiTokensPage />} />
                 <Route path="*" element={<Navigate to="/agents" replace />} />
               </Routes>
             </motion.div>
