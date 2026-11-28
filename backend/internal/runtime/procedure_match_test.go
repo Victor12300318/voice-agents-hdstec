@@ -47,6 +47,15 @@ func TestMatchProceduresByCallerTranscript(t *testing.T) {
 		{"queria saber da autorização do meu exame", "Consulta de Autorizações"},
 		{"Oi, tudo bem. Lívia, aqui é a Antônia.", ""},
 		{"Tá, calma aí, deixa eu pegar aqui", ""},
+		// Falas de uma consulta de rede credenciada que ativaram boleto, parcelamento, situação
+		// do plano e alerta de golpe por causa de "não" e "pode".
+		{"Não", ""},
+		{"Não, nossa, cê pode me falá duas opções", ""},
+		{"Pode falá", ""},
+		{"Sim", ""},
+		{"Não, não, tá bom", ""},
+		{"Eu queria negociar meu valor em aberto.", "Negociação de Parcelamento"},
+		{"queria ver onde tem um médico ortopedista aqui na minha cidade", "Consulta de Rede Credenciada"},
 	}
 	for _, c := range cases {
 		if got := matchedNames(c.caller); got != c.want {

@@ -179,6 +179,10 @@ type Expander struct {
 	// texto copiado para dentro. Usado no carregamento sob demanda, em que cada Procedure é
 	// entregue ao modelo uma única vez.
 	PointerRefs bool
+	// RefsInPrompt (com PointerRefs): o Procedure citado já está no mesmo prompt, então o
+	// ponteiro manda ler o título dele em vez de pedir ativar_procedure. Evita copiar o mesmo
+	// Procedure (e as bases que ele cita) para dentro de cada Procedure que o referencia.
+	RefsInPrompt bool
 	// KnowledgeText, quando definido, pode substituir o texto completo de uma Knowledge Base
 	// (busca/RAG). Se devolver false, a base entra inteira como antes.
 	KnowledgeText func(ctx context.Context, orgID, kbID string) (string, bool)
@@ -360,6 +364,9 @@ func (e *Expander) expandContent(
 			}
 			if e.PointerRefs {
 				visited[pointerRefPrefix+subProc.ID] = true
+				if e.RefsInPrompt {
+					return fmt.Sprintf("[Procedimento %q: siga as instruções dele, que estão neste mesmo prompt sob o título PROCEDIMENTO %q]", subProc.Name, subProc.Name)
+				}
 				return fmt.Sprintf("[Procedimento %q: siga as instruções dele; se ainda não estiverem carregadas, chame ativar_procedure com nome %q]", subProc.Name, subProc.Name)
 			}
 			visited[id] = true

@@ -37,3 +37,25 @@ func TestKnowledgeTextHookReplacesFullText(t *testing.T) {
 		t.Errorf("base recusada pelo gancho não deveria ser alterada: %q", exp.ExpandedContent)
 	}
 }
+
+// Com RefsInPrompt o Procedure citado não é copiado para dentro de quem o cita.
+func TestRefsInPromptDoesNotInlineReferencedProcedure(t *testing.T) {
+	ident := store.ProcedureSnapshot{ID: "id1", Name: "Identificação", Content: "PASSO SECRETO DA IDENTIFICACAO"}
+	boleto := store.ProcedureSnapshot{ID: "b1", Name: "Boleto", Content: `Primeiro siga [procedure id="id1"]. Depois envie o boleto.`}
+	all := map[string]store.ProcedureSnapshot{"id1": ident, "b1": boleto}
+
+	inline, err := (&Expander{}).ExpandProcedure(context.Background(), "org", "agent", boleto, all)
+	if err != nil || !strings.Contains(inline.ExpandedContent, "PASSO SECRETO") {
+		t.Fatalf("modo antigo deveria copiar o procedimento citado: %q (%v)", inline.ExpandedContent, err)
+	}
+	ptr, err := (&Expander{PointerRefs: true, RefsInPrompt: true}).ExpandProcedure(context.Background(), "org", "agent", boleto, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(ptr.ExpandedContent, "PASSO SECRETO") {
+		t.Errorf("procedimento citado não deveria ser copiado: %q", ptr.ExpandedContent)
+	}
+	if !strings.Contains(ptr.ExpandedContent, `"Identificação"`) || strings.Contains(ptr.ExpandedContent, "ativar_procedure") {
+		t.Errorf("ponteiro deveria citar o nome e não pedir ativar_procedure: %q", ptr.ExpandedContent)
+	}
+}

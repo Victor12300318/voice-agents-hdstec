@@ -1190,6 +1190,10 @@ func (s *openAILiveSession) dispatch(data []byte) {
 						InputTokenDetails struct {
 							CachedTokens int64 `json:"cached_tokens"`
 						} `json:"input_token_details"`
+						// A Responses API (usada pelo Reasoner) escreve o campo no plural.
+						InputTokensDetails struct {
+							CachedTokens int64 `json:"cached_tokens"`
+						} `json:"input_tokens_details"`
 					} `json:"usage"`
 				} `json:"response"`
 			} `json:"event"`
@@ -1216,7 +1220,7 @@ func (s *openAILiveSession) dispatch(data []byte) {
 						ResponseTokens:   u.OutputTokens,
 						InputTextTokens:  u.InputTokens,
 						OutputTextTokens: u.OutputTokens,
-						CachedTokens:     u.InputTokenDetails.CachedTokens,
+						CachedTokens:     max(u.InputTokenDetails.CachedTokens, u.InputTokensDetails.CachedTokens),
 					},
 				}
 			}

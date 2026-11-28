@@ -365,6 +365,11 @@ func (rt *Runtime) prepareSession(
 	var skillSummaries []voice.SkillSummary
 	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(ps.entryProcedures) > 0
 
+	// Cada Procedure entra uma única vez no prompt. Antes, o texto de um Procedure citado (e das
+	// bases que ele cita) era copiado para dentro de cada Procedure que o referenciava e repetido
+	// de novo no fim: 92 mil caracteres de conteúdo viravam mais de 300 mil.
+	promptExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, RefsInPrompt: true, KnowledgeText: procExpander.KnowledgeText}
+
 	if len(ps.entryProcedures) > 0 {
 		var triggerIndex strings.Builder
 		var procNamesList []string
@@ -377,7 +382,7 @@ func (rt *Runtime) prepareSession(
 			})
 			procNamesList = append(procNamesList, fmt.Sprintf("%q (%s)", p.Name, p.Trigger))
 			triggerIndex.WriteString(fmt.Sprintf("\n### SKILL / PROCEDIMENTO: %q\n- **Quando aplicar (Trigger):** %s\n", p.Name, p.Trigger))
-			if expanded, expErr := procExpander.ExpandProcedure(ctx, orgID, agentID, p, ps.procsMap); expErr == nil && strings.TrimSpace(expanded.ExpandedContent) != "" {
+			if expanded, expErr := promptExpander.ExpandProcedure(ctx, orgID, agentID, p, ps.procsMap); expErr == nil && strings.TrimSpace(expanded.ExpandedContent) != "" {
 				triggerIndex.WriteString(expanded.ExpandedContent)
 				triggerIndex.WriteString("\n")
 				for tName, ok := range expanded.AllowedTools {
@@ -391,15 +396,10 @@ func (rt *Runtime) prepareSession(
 			}
 		}
 		for _, p := range ps.activeProcedures {
-			if referencedAsSubProc[p.ID] {
-				if strings.TrimSpace(p.Trigger) != "" {
-					skillSummaries = append(skillSummaries, voice.SkillSummary{
-						Name:        p.Name,
-						Description: p.Trigger,
-					})
-				}
-				triggerIndex.WriteString(fmt.Sprintf("\n### SUB-SKILL / PROCEDIMENTO COMPLEMENTAR OBRIGATÓRIO: %q\n- **Quando aplicar (Trigger):** %s\n", p.Name, p.Trigger))
-				if expanded, expErr := procExpander.ExpandProcedure(ctx, orgID, agentID, p, ps.procsMap); expErr == nil && strings.TrimSpace(expanded.ExpandedContent) != "" {
+			// Só os sub-procedimentos sem gatilho: os que têm gatilho já entraram acima.
+			if referencedAsSubProc[p.ID] && strings.TrimSpace(p.Trigger) == "" {
+				triggerIndex.WriteString(fmt.Sprintf("\n### SUB-SKILL / PROCEDIMENTO COMPLEMENTAR OBRIGATÓRIO: %q\n", p.Name))
+				if expanded, expErr := promptExpander.ExpandProcedure(ctx, orgID, agentID, p, ps.procsMap); expErr == nil && strings.TrimSpace(expanded.ExpandedContent) != "" {
 					triggerIndex.WriteString(expanded.ExpandedContent)
 					triggerIndex.WriteString("\n")
 					for tName, ok := range expanded.AllowedTools {
@@ -878,6 +878,7 @@ func (rt *Runtime) RunSessionWithOptions(
 	// porque cada consulta a ele recomeça das instruções.
 	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(entryProcedures) > 0
 	pointerExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
+	inPromptExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true, RefsInPrompt: true, KnowledgeText: rt.knowledgeTextResolver(ragEnabled.Load)}
 	loadedProcIDs := make(map[string]bool)
 	var loadedProcTexts []string
 	loadProcedureOnDemand := func(target store.ProcedureSnapshot) string {
@@ -1703,6 +1704,11 @@ func (rt *Runtime) RunSessionWithOptions(
 							expanded, _, err := activateProcedure(*targetProc)
 							if err == nil {
 								instructions := expanded.ExpandedContent
+								// Sem carregamento sob demanda os outros Procedures já estão no prompt:
+								// devolve só o texto deste, sem copiar de novo os que ele cita.
+								if own, ownErr := inPromptExpander.ExpandProcedure(sessionCtx, orgID, agentID, *targetProc, procsMap); ownErr == nil && strings.TrimSpace(own.ExpandedContent) != "" {
+									instructions = own.ExpandedContent
+								}
 								if onDemandProcedures {
 									instructions = loadProcedureOnDemand(*targetProc)
 									if instructions == "" {
@@ -2721,6 +2727,17 @@ var triggerStopwords = map[string]bool{
 	"algum": true, "qualquer": true, "uma": true, "uns": true, "umas": true, "dos": true,
 	"das": true, "nos": true, "nas": true, "com": true, "sem": true, "por": true, "que": true,
 	"seu": true, "sua": true, "meu": true, "minha": true, "usuario": true, "beneficiario": true,
+	// Palavras de conversa que aparecem em qualquer fala ("não", "pode falar", "tá bom") e não
+	// indicam assunto: sozinhas, ativavam Procedures sem relação com o pedido.
+	"nao": true, "sim": true, "pode": true, "podem": true, "poder": true, "posso": true,
+	"ser": true, "estao": true, "estou": true, "tem": true, "ter": true, "tenho": true,
+	"foi": true, "veio": true, "teve": true, "vai": true, "vou": true, "mais": true, "muito": true,
+	"tambem": true, "isso": true, "esse": true, "essa": true, "desse": true, "dessa": true,
+	"desses": true, "dessas": true, "aqui": true, "onde": true, "porque": true, "qual": true,
+	"quero": true, "queria": true, "quer": true, "voce": true, "tudo": true, "bem": true,
+	"bom": true, "boa": true, "certo": true, "entao": true, "apenas": true, "outro": true,
+	"outra": true, "outros": true, "outras": true, "nome": true, "mes": true, "durante": true,
+	"perguntar": true, "relatar": true, "contiver": true, "contexto": true, "saber": true,
 }
 
 func foldDiacriticsPT(s string) string {
