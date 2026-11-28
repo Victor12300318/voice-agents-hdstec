@@ -120,3 +120,26 @@ func matchProceduresByCallerTranscript(callerText string, procs []store.Procedur
 	}
 	return matched
 }
+
+// buildOnDemandProcedureIndex monta o índice (nome + gatilho) usado quando os Procedures são
+// carregados sob demanda: o texto de cada um só chega ao modelo por ativar_procedure.
+func buildOnDemandProcedureIndex(procs []store.ProcedureSnapshot) string {
+	var sb strings.Builder
+	sb.WriteString("## PROCEDIMENTOS DE ATENDIMENTO (CARREGADOS SOB DEMANDA — PRIORIDADE MÁXIMA):\n")
+	sb.WriteString("Abaixo está apenas o índice: nome e quando aplicar. O fluxo, as regras e as ferramentas de cada assunto estão dentro do procedimento.\n")
+	sb.WriteString("REGRA OBRIGATÓRIA: assim que a solicitação do cliente corresponder a um gatilho abaixo, chame a ferramenta ativar_procedure com o nome exato ANTES de conduzir o assunto, e siga à risca as instruções devolvidas. ")
+	sb.WriteString("Não improvise o fluxo, não chame ferramentas de negócio e não informe regras de um assunto cujo procedimento você ainda não recebeu. ")
+	sb.WriteString("Procedimentos cujas instruções você já recebeu nesta chamada não precisam ser ativados de novo.\n")
+	for _, p := range procs {
+		if !p.Active {
+			continue
+		}
+		trigger := strings.TrimSpace(p.Trigger)
+		if trigger == "" {
+			trigger = "Quando outro procedimento mandar seguir este."
+		}
+		sb.WriteString("\n- PROCEDIMENTO \"" + p.Name + "\": " + trigger)
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}

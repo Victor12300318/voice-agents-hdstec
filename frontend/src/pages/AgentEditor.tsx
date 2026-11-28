@@ -2093,6 +2093,26 @@ export default function AgentEditor() {
                   })
                 }
               />
+              <div className="bg-white border border-zinc-200 rounded-2xl p-6 flex items-start justify-between gap-6">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-zinc-950">Carregar procedimentos sob demanda</h3>
+                  <p className="text-xs text-black/[0.53] mt-0.5 max-w-[560px]">
+                    Desligado, todos os procedimentos vão inteiros para o modelo a cada resposta. Ligado, o modelo
+                    recebe só a lista de nomes e gatilhos e carrega o procedimento quando o assunto aparece: menos
+                    custo e resposta mais rápida em agentes com muitos procedimentos. Teste na Pré-visualização
+                    antes de publicar.
+                  </p>
+                </div>
+                <Toggle
+                  label="Carregar procedimentos sob demanda"
+                  checked={Boolean(form.system_tools_config?.procedures_on_demand)}
+                  onChange={(on) =>
+                    updateFormField({
+                      system_tools_config: { ...(form.system_tools_config || {}), procedures_on_demand: on },
+                    })
+                  }
+                />
+              </div>
               <div className="flex justify-end -mt-2">
                 <Button size="sm" type="button" disabled={saving} onClick={() => saveDraft()}>
                   {saving ? 'Salvando…' : 'Salvar fluxo e limites'}

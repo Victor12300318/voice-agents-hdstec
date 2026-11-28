@@ -590,12 +590,13 @@ Regras essenciais do Reasoner:
 	return sb.String()
 }
 
-func openAILiveTools(tools []voice.ToolSpec) []map[string]any {
+func openAILiveTools(tools []voice.ToolSpec, proceduresOnDemand bool) []map[string]any {
 	filtered := make([]voice.ToolSpec, 0, len(tools))
 	for _, t := range tools {
 		// No GPT-Live todos os procedimentos já estão carregados no Reasoner; remover ativar_procedure
 		// evita gastar um round-trip extra antes de chamar a ferramenta real (ex: consultar_beneficiario).
-		if t.Name == "ativar_procedure" {
+		// Com carregamento sob demanda é por ela que o Reasoner recebe o procedimento.
+		if t.Name == "ativar_procedure" && !proceduresOnDemand {
 			continue
 		}
 		filtered = append(filtered, t)
@@ -618,7 +619,7 @@ func (p *Provider) connectLive(ctx context.Context, cfg voice.SessionConfig) (vo
 	firstMsg := strings.TrimSpace(cfg.FirstMessage)
 	delegationModel := resolveDelegationModel(cfg.DelegationModel)
 	reasoningEffort := resolveReasoningEffort(cfg.ReasoningEffort)
-	liveTools := openAILiveTools(cfg.Tools)
+	liveTools := openAILiveTools(cfg.Tools, cfg.ProceduresOnDemand)
 
 	seededGreeting := !cfg.DeferFirstMessage && firstMsg != ""
 
@@ -936,6 +937,23 @@ func (s *openAILiveSession) SendText(text string) error {
 		s.primeAudioClock(6)
 	}
 	return nil
+}
+
+// UpdateReasonerPrompt troca as instruções do Reasoner (delegation.responses.instructions) no
+// meio da sessão, sem gerar fala. Usado para acrescentar os Procedures carregados sob demanda.
+func (s *openAILiveSession) UpdateReasonerPrompt(reasonerPrompt string) error {
+	return s.writeJSON(map[string]any{
+		"type":     "session.update",
+		"event_id": s.nextEventID("reasoner"),
+		"session": map[string]any{
+			"delegation": map[string]any{
+				"type": "responses",
+				"responses": map[string]any{
+					"instructions": buildLiveReasonerInstructions(voice.SessionConfig{ReasonerPrompt: reasonerPrompt}),
+				},
+			},
+		},
+	})
 }
 
 func (s *openAILiveSession) SendToolResult(call voice.ToolCall, result map[string]any) error {

@@ -62,6 +62,7 @@ type preparedSession struct {
 	allVars               map[string]string
 	firstMessage          string
 	systemPrompt          string
+	reasonerPrompt        string
 	procsMap              map[string]store.ProcedureSnapshot
 	activeProcedures      []store.ProcedureSnapshot
 	entryProcedures       []store.ProcedureSnapshot
@@ -350,6 +351,7 @@ func (rt *Runtime) prepareSession(
 	}
 
 	var skillSummaries []voice.SkillSummary
+	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(ps.entryProcedures) > 0
 
 	if len(ps.entryProcedures) > 0 {
 		var triggerIndex strings.Builder
@@ -396,10 +398,18 @@ func (rt *Runtime) prepareSession(
 				}
 			}
 		}
+		promptBeforeProcedures, reasonerBeforeProcedures := systemPrompt, reasonerPrompt
 		// Procedimentos completos ficam no systemPrompt (Gemini/Realtime) e no reasonerPrompt (Reasoner do GPT-Live),
 		// NUNCA no Speaker do GPT-Live (que recebe apenas skillSummaries de 1 linha estilo Vapi).
 		systemPrompt = triggerIndex.String() + "\n\n---\n\n" + systemPrompt + "\n\n[Lembrete: siga estritamente os procedimentos obrigatórios no topo deste prompt sempre que seus gatilhos forem acionados.]"
 		reasonerPrompt = triggerIndex.String() + "\n\n---\n\n" + reasonerPrompt + "\n\n[Lembrete: siga estritamente os procedimentos obrigatórios no topo deste prompt sempre que seus gatilhos forem acionados.]"
+
+		if onDemandProcedures {
+			// Carregamento sob demanda: o prompt leva só o índice; o texto vem por ativar_procedure.
+			index := buildOnDemandProcedureIndex(ps.activeProcedures)
+			systemPrompt = index + "\n\n---\n\n" + promptBeforeProcedures
+			reasonerPrompt = index + "\n\n---\n\n" + reasonerBeforeProcedures
+		}
 
 		ps.toolSpecs = append(ps.toolSpecs, voice.ToolSpec{
 			Name:        "ativar_procedure",
@@ -429,24 +439,26 @@ func (rt *Runtime) prepareSession(
 	}
 	ps.firstMessage = firstMessage
 	ps.systemPrompt = systemPrompt
+	ps.reasonerPrompt = reasonerPrompt
 
 	provSess, err := prov.Connect(ctx, voice.SessionConfig{
-		AgentName:         cfg.Name,
-		Model:             cfg.Model,
-		DelegationModel:   cfg.SystemToolsConfig.DelegationModel,
-		ReasoningEffort:   cfg.SystemToolsConfig.ReasoningEffort,
-		Voice:             cfg.Voice,
-		Language:          cfg.Language,
-		SystemPrompt:      systemPrompt,
-		VoicePrompt:       rawRenderedPrompt,
-		SpeakerPrompt:     speakerExplicitPrompt,
-		ReasonerPrompt:    reasonerPrompt,
-		PersonalityPacks:  cfg.SystemToolsConfig.PersonalityPacks,
-		SkillSummaries:    skillSummaries,
-		FirstMessage:      firstMessage,
-		DeferFirstMessage: deferFirstMessage,
-		ThinkingLevel:     "",
-		Tools:             ps.toolSpecs,
+		AgentName:          cfg.Name,
+		Model:              cfg.Model,
+		DelegationModel:    cfg.SystemToolsConfig.DelegationModel,
+		ReasoningEffort:    cfg.SystemToolsConfig.ReasoningEffort,
+		Voice:              cfg.Voice,
+		Language:           cfg.Language,
+		SystemPrompt:       systemPrompt,
+		VoicePrompt:        rawRenderedPrompt,
+		SpeakerPrompt:      speakerExplicitPrompt,
+		ReasonerPrompt:     reasonerPrompt,
+		PersonalityPacks:   cfg.SystemToolsConfig.PersonalityPacks,
+		SkillSummaries:     skillSummaries,
+		ProceduresOnDemand: onDemandProcedures,
+		FirstMessage:       firstMessage,
+		DeferFirstMessage:  deferFirstMessage,
+		ThinkingLevel:      "",
+		Tools:              ps.toolSpecs,
 	})
 	if err != nil {
 		for _, ms := range ps.mcpSessions {
@@ -843,6 +855,54 @@ func (rt *Runtime) RunSessionWithOptions(
 		return expanded, newlyActivated, nil
 	}
 
+	// Carregamento sob demanda: cada Procedure é entregue ao modelo uma única vez, junto com os
+	// que ele cita diretamente. No GPT-Live o texto também entra nas instruções do Reasoner,
+	// porque cada consulta a ele recomeça das instruções.
+	onDemandProcedures := cfg.SystemToolsConfig.ProceduresOnDemand && len(entryProcedures) > 0
+	pointerExpander := &procedures.Expander{Store: rt.Store, PointerRefs: true}
+	loadedProcIDs := make(map[string]bool)
+	var loadedProcTexts []string
+	loadProcedureOnDemand := func(target store.ProcedureSnapshot) string {
+		procMu.Lock()
+		defer procMu.Unlock()
+		var fresh strings.Builder
+		add := func(p store.ProcedureSnapshot) []string {
+			if loadedProcIDs[p.ID] {
+				return nil
+			}
+			exp, err := pointerExpander.ExpandProcedure(sessionCtx, orgID, agentID, p, procsMap)
+			if err != nil {
+				return nil
+			}
+			loadedProcIDs[p.ID] = true
+			block := fmt.Sprintf("### PROCEDIMENTO: %q\n- Quando aplicar: %s\n%s\n", p.Name, p.Trigger, exp.ExpandedContent)
+			loadedProcTexts = append(loadedProcTexts, block)
+			fresh.WriteString(block)
+			fresh.WriteString("\n")
+			for k, v := range exp.AllowedTools {
+				if v {
+					activeAllowedTools[k] = true
+				}
+			}
+			return exp.ReferencedProcedureIDs
+		}
+		for _, refID := range add(target) {
+			if rp, ok := procsMap[refID]; ok {
+				add(rp)
+			}
+		}
+		if fresh.Len() == 0 {
+			return ""
+		}
+		if upd, ok := getProvSess().(voice.ReasonerPromptUpdater); ok {
+			_ = upd.UpdateReasonerPrompt(ps.reasonerPrompt +
+				"\n\n## PROCEDIMENTOS CARREGADOS (siga à risca; não precisam ser ativados de novo):\n\n" +
+				strings.Join(loadedProcTexts, "\n"))
+		}
+		recordEventAsync("procedure_loaded", map[string]any{"name": target.Name, "chars": fresh.Len()})
+		return fresh.String()
+	}
+
 	terminate := func(status, reason string) {
 		endOnce.Do(func() {
 			guardianMu.Lock()
@@ -1200,6 +1260,13 @@ func (rt *Runtime) RunSessionWithOptions(
 							procMu.Unlock()
 							if !already {
 								_, _, _ = activateProcedure(mp)
+							}
+							// GPT-Live: adianta o carregamento para o Reasoner já receber o Procedure
+							// na primeira consulta, sem gastar uma ida e volta em ativar_procedure.
+							if onDemandProcedures {
+								if _, ok := getProvSess().(voice.ReasonerPromptUpdater); ok {
+									_ = loadProcedureOnDemand(mp)
+								}
 							}
 						}
 					}
@@ -1617,11 +1684,18 @@ func (rt *Runtime) RunSessionWithOptions(
 						if targetProc != nil {
 							expanded, _, err := activateProcedure(*targetProc)
 							if err == nil {
+								instructions := expanded.ExpandedContent
+								if onDemandProcedures {
+									instructions = loadProcedureOnDemand(*targetProc)
+									if instructions == "" {
+										instructions = "Procedimento já carregado nesta chamada: siga as instruções dele que você já recebeu."
+									}
+								}
 								res := map[string]any{
 									"success":      true,
 									"procedimento": targetProc.Name,
 									"tipo":         expanded.Type,
-									"instrucoes":   expanded.ExpandedContent,
+									"instrucoes":   instructions,
 								}
 								_ = getProvSess().SendToolResult(fc, res)
 								_ = rt.Store.RecordToolExecution(sessionCtx, store.ToolExecution{

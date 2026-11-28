@@ -102,16 +102,19 @@ type CallLimitsConfig struct {
 }
 
 type SystemToolsConfig struct {
-	CallLimits       *CallLimitsConfig           `json:"call_limits,omitempty"`
-	ConversationFlow *ConversationFlowConfig     `json:"conversation_flow,omitempty"`
-	TransferToNumber *TransferToNumberToolConfig `json:"transfer_to_number,omitempty"`
-	PostCall         *PostCallConfig             `json:"post_call,omitempty"`
-	TransferToAgent  *TransferToAgentToolConfig  `json:"transfer_to_agent,omitempty"`
-	GuardianJev      *GuardianJevConfig          `json:"guardian_jev,omitempty"`
-	DelegationModel  string                      `json:"delegation_model,omitempty"`
-	SpeakerPrompt    string                      `json:"speaker_prompt,omitempty"`
-	PersonalityPacks []string                    `json:"personality_packs,omitempty"`
-	ReasoningEffort  string                      `json:"reasoning_effort,omitempty"`
+	// ProceduresOnDemand: o prompt leva só o índice (nome + gatilho) e cada Procedure é
+	// carregado quando acionado, em vez de todos irem inteiros em toda consulta ao modelo.
+	ProceduresOnDemand bool                        `json:"procedures_on_demand,omitempty"`
+	CallLimits         *CallLimitsConfig           `json:"call_limits,omitempty"`
+	ConversationFlow   *ConversationFlowConfig     `json:"conversation_flow,omitempty"`
+	TransferToNumber   *TransferToNumberToolConfig `json:"transfer_to_number,omitempty"`
+	PostCall           *PostCallConfig             `json:"post_call,omitempty"`
+	TransferToAgent    *TransferToAgentToolConfig  `json:"transfer_to_agent,omitempty"`
+	GuardianJev        *GuardianJevConfig          `json:"guardian_jev,omitempty"`
+	DelegationModel    string                      `json:"delegation_model,omitempty"`
+	SpeakerPrompt      string                      `json:"speaker_prompt,omitempty"`
+	PersonalityPacks   []string                    `json:"personality_packs,omitempty"`
+	ReasoningEffort    string                      `json:"reasoning_effort,omitempty"`
 }
 
 // AgentConfig é o que uma Agent Version congela (ADR 0002): tudo que é do Agent,

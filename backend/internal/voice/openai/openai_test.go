@@ -165,7 +165,7 @@ func TestOpenAILiveSpawnThinkingPolicyAndModelResolution(t *testing.T) {
 	if !strings.Contains(reasonerPrompt, "PROCEDIMENTO: Segunda Via") {
 		t.Fatal("esperava procedimento completo dentro do Reasoner")
 	}
-	liveTools := openAILiveTools(cfg.Tools)
+	liveTools := openAILiveTools(cfg.Tools, false)
 	if len(liveTools) != 1 || liveTools[0]["name"] != "consultar_beneficiario_migracao" {
 		t.Fatalf("esperava apenas ferramentas reais no Reasoner sem ativar_procedure, veio %+v", liveTools)
 	}

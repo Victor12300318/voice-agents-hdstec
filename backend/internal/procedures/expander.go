@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"voiceagent/internal/store"
@@ -160,19 +161,28 @@ func collectStepRefs(steps []StructuredStep, meta *ProcedureMetadata) {
 }
 
 type ActivatedProcedure struct {
-	Name            string                         `json:"name"`
-	Type            string                         `json:"type"`
-	Trigger         string                         `json:"trigger"`
-	Guardrails      []string                       `json:"guardrails"`
-	ExpandedContent string                         `json:"expanded_content"`
-	AllowedTools    map[string]bool                `json:"allowed_tools"` // nomes das tools permitidas
-	ToolPolicies    map[string]ToolExecutionPolicy `json:"tool_policies,omitempty"`
+	Name string `json:"name"`
+	// ReferencedProcedureIDs: Procedures citados pelo conteúdo (só preenchido com PointerRefs).
+	ReferencedProcedureIDs []string                       `json:"referenced_procedure_ids,omitempty"`
+	Type                   string                         `json:"type"`
+	Trigger                string                         `json:"trigger"`
+	Guardrails             []string                       `json:"guardrails"`
+	ExpandedContent        string                         `json:"expanded_content"`
+	AllowedTools           map[string]bool                `json:"allowed_tools"` // nomes das tools permitidas
+	ToolPolicies           map[string]ToolExecutionPolicy `json:"tool_policies,omitempty"`
 }
 
 // Expander resolve recursivamente referências inline com detecção de ciclos.
 type Expander struct {
 	Store *store.Store
+	// PointerRefs: referências a outros Procedures viram um ponteiro (nome) em vez de terem o
+	// texto copiado para dentro. Usado no carregamento sob demanda, em que cada Procedure é
+	// entregue ao modelo uma única vez.
+	PointerRefs bool
 }
+
+// pointerRefPrefix marca, no mapa visited, os Procedures referenciados em modo ponteiro.
+const pointerRefPrefix = "ref:"
 
 func NewExpander(st *store.Store) *Expander {
 	return &Expander{Store: st}
@@ -243,14 +253,23 @@ func (e *Expander) ExpandProcedure(ctx context.Context, orgID, agentID string, p
 		pType = "free_form"
 	}
 
+	var referenced []string
+	for k := range visited {
+		if id, ok := strings.CutPrefix(k, pointerRefPrefix); ok {
+			referenced = append(referenced, id)
+		}
+	}
+	sort.Strings(referenced)
+
 	return ActivatedProcedure{
-		Name:            p.Name,
-		Type:            pType,
-		Trigger:         p.Trigger,
-		Guardrails:      p.Guardrails,
-		ExpandedContent: fullInstructions,
-		AllowedTools:    allowedTools,
-		ToolPolicies:    toolPolicies,
+		Name:                   p.Name,
+		ReferencedProcedureIDs: referenced,
+		Type:                   pType,
+		Trigger:                p.Trigger,
+		Guardrails:             p.Guardrails,
+		ExpandedContent:        fullInstructions,
+		AllowedTools:           allowedTools,
+		ToolPolicies:           toolPolicies,
 	}, nil
 }
 
@@ -314,6 +333,10 @@ func (e *Expander) expandContent(
 			}
 			if !ok {
 				return rawMatch
+			}
+			if e.PointerRefs {
+				visited[pointerRefPrefix+subProc.ID] = true
+				return fmt.Sprintf("[Procedimento %q: siga as instruções dele; se ainda não estiverem carregadas, chame ativar_procedure com nome %q]", subProc.Name, subProc.Name)
 			}
 			visited[id] = true
 			visited[subProc.ID] = true

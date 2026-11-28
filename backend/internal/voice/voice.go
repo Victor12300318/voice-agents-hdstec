@@ -32,8 +32,8 @@ type Option struct {
 	Default     bool   `json:"default,omitempty"`
 }
 
-func (c Catalog) HasModel(id string) bool { return has(c.Models, id) }
-func (c Catalog) HasVoice(id string) bool { return has(c.Voices, id) }
+func (c Catalog) HasModel(id string) bool    { return has(c.Models, id) }
+func (c Catalog) HasVoice(id string) bool    { return has(c.Voices, id) }
 func (c Catalog) HasLanguage(id string) bool { return has(c.Languages, id) }
 
 func has(opts []Option, id string) bool {
@@ -55,22 +55,25 @@ type SkillSummary struct {
 // SessionConfig é tudo que o provider precisa para abrir uma sessão, já resolvido
 // (Variables substituídas, idioma e índice de Procedures embutidos no prompt).
 type SessionConfig struct {
-	AgentName         string
-	Model             string
-	DelegationModel   string
-	ReasoningEffort   string // "none" | "low" | "medium" | "high"
-	Voice             string
-	Language          string
-	SystemPrompt      string
-	VoicePrompt       string
-	SpeakerPrompt     string
-	ReasonerPrompt    string
-	PersonalityPacks  []string
-	SkillSummaries    []SkillSummary
-	FirstMessage      string
-	DeferFirstMessage bool
-	ThinkingLevel     string // "low" | "medium" | "high"
-	Tools             []ToolSpec
+	AgentName        string
+	Model            string
+	DelegationModel  string
+	ReasoningEffort  string // "none" | "low" | "medium" | "high"
+	Voice            string
+	Language         string
+	SystemPrompt     string
+	VoicePrompt      string
+	SpeakerPrompt    string
+	ReasonerPrompt   string
+	PersonalityPacks []string
+	SkillSummaries   []SkillSummary
+	// ProceduresOnDemand: os Procedures são carregados quando acionados (ativar_procedure),
+	// então a ferramenta precisa continuar disponível também no Reasoner do GPT-Live.
+	ProceduresOnDemand bool
+	FirstMessage       string
+	DeferFirstMessage  bool
+	ThinkingLevel      string // "low" | "medium" | "high"
+	Tools              []ToolSpec
 }
 
 // FirstMessagePrimer pode ser implementado por uma voice.Session que já dispara
@@ -162,6 +165,12 @@ type Session interface {
 	// Events é fechado após um EventClosed.
 	Events() <-chan Event
 	Close() error
+}
+
+// ReasonerPromptUpdater é implementado por sessões que têm um Reasoner separado da voz
+// (GPT-Live) e aceitam trocar as instruções dele no meio da chamada.
+type ReasonerPromptUpdater interface {
+	UpdateReasonerPrompt(reasonerPrompt string) error
 }
 
 type Provider interface {
