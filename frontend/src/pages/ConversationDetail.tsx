@@ -704,6 +704,22 @@ export default function ConversationDetailView({ id, onClose, position, onPrev, 
           label,
         })
       }
+
+      // Silêncio vigiado pelo fluxo da conversa (tempo de espera configurado), sem o Guardião.
+      if (ev.type === 'silence_timeout') {
+        forceNewBubble = true
+        items.push({
+          kind: 'badge',
+          id: String(ev.id),
+          badgeType: 'guardian',
+          timeStr,
+          relTimeStr,
+          label:
+            p.action === 'hangup'
+              ? 'Silêncio do cliente: chamada encerrada'
+              : 'Silêncio do cliente: o agente perguntou se ele continua na linha',
+        })
+      }
     }
 
     return items

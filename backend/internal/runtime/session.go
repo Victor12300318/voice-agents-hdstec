@@ -727,6 +727,13 @@ func (rt *Runtime) RunSessionWithOptions(
 	var muteWarnings int
 	var hallucinationWarnings int
 	var silenceTimer *time.Timer
+	endCallToolEnabled := false
+	for _, st := range cfg.SystemTools {
+		if st == "encerrar_conversa" || st == "end_call" {
+			endCallToolEnabled = true
+		}
+	}
+	var lastSpeechActivityMS atomic.Int64 // última fala (Agent ou Caller) recebida, para validar o silêncio
 
 	// skip_turn: enquanto ativo (unix ms > agora), a fala do Agent é descartada até o Caller voltar a falar.
 	var skipTurnUntil atomic.Int64
@@ -1029,14 +1036,19 @@ func (rt *Runtime) RunSessionWithOptions(
 			TalkingToSelfThreshold: 0.78,
 			HallucinationThreshold: 0.75,
 		}
+		// A lista de System Tools do Agent (o botão do painel) é a única fonte de verdade para
+		// ligar o Guardião: o bloco guardian_jev só ajusta parâmetros.
+		guardianListed, voicemailListed := false, false
 		for _, st := range cfg.SystemTools {
-			if st == "guardiao_jev" || st == "jev_guardian" || st == "detectar_correio_voz" {
-				g.Enabled = true
+			switch st {
+			case "guardiao_jev", "jev_guardian":
+				guardianListed = true
+			case "detectar_correio_voz":
+				voicemailListed = true
 			}
 		}
 		if cfg.SystemToolsConfig.GuardianJev != nil {
 			custom := *cfg.SystemToolsConfig.GuardianJev
-			g.Enabled = custom.Enabled
 			if custom.Provider != "" {
 				g.Provider = custom.Provider
 			}
@@ -1058,9 +1070,14 @@ func (rt *Runtime) RunSessionWithOptions(
 			if custom.HallucinationThreshold > 0 {
 				g.HallucinationThreshold = custom.HallucinationThreshold
 			}
-		} else if rt.Guardian != nil && rt.Guardian.IsConfigured("") {
-			// Se houver chave global (OPENROUTER_API_KEY / TYPESAFE_API_KEY), ativa por padrão
+		}
+		g.Enabled = guardianListed
+		if !guardianListed && voicemailListed {
+			// "Detecção de correio de voz" sozinha liga apenas a checagem de caixa postal.
 			g.Enabled = true
+			g.CheckVoicemail = true
+			g.CheckTalkingToSelf = false
+			g.CheckHallucination = false
 		}
 		return g
 	}
@@ -1126,6 +1143,7 @@ func (rt *Runtime) RunSessionWithOptions(
 					normCaller := normalizeCallerTranscriptPT(ev.Text, cfg.Language)
 					trimmedCaller := strings.TrimSpace(normCaller)
 					if trimmedCaller != "" {
+						lastSpeechActivityMS.Store(time.Now().UnixMilli())
 						// Transcrições podem chegar atrasadas (fala anterior ao skip_turn); só libera
 						// a fala do Agent se o Caller falou depois de a pausa ter começado.
 						if time.Since(skipTurnSetAt) > 1500*time.Millisecond {
@@ -1200,6 +1218,7 @@ func (rt *Runtime) RunSessionWithOptions(
 						continue
 					}
 					if strings.TrimSpace(ev.Text) != "" {
+						lastSpeechActivityMS.Store(time.Now().UnixMilli())
 						appendStreamDelta(&currentTurnAgentText, ev.Text)
 					}
 					_ = sendJSON(serverMessage{Type: "agent_transcript", Text: ev.Text})
@@ -1296,6 +1315,21 @@ func (rt *Runtime) RunSessionWithOptions(
 							return
 						}
 					}
+					// Encerramento de segurança: Caller encerrou o assunto, o Agent se despediu e ninguém
+					// chamou end_call (comum no GPT-Live, em que o Speaker se despede sem delegar).
+					if !pendingHangupAfterTurn && !hadToolInTurn && pendingTransfer == nil && endCallToolEnabled && turnAgentAudioBytes > 0 {
+						guardianMu.Lock()
+						closingCallerTurn := lastCallerTurnText
+						priorCallerTurns := totalCallerTurns
+						guardianMu.Unlock()
+						if priorCallerTurns >= 1 && isClosingExchange(closingCallerTurn, rawAgentTurn) {
+							recordEventAsync("auto_end_call", map[string]any{
+								"reason": "Agent e Caller se despediram sem a ferramenta de encerrar ser chamada",
+							})
+							pendingHangupAfterTurn = true
+							pendingHangupReason = "agent_ended"
+						}
+					}
 					if pendingHangupAfterTurn {
 						bytesPerSec := cat.OutputSampleRate * 2
 						if bytesPerSec <= 0 {
@@ -1375,8 +1409,18 @@ func (rt *Runtime) RunSessionWithOptions(
 						if !skipTurnSetAt.IsZero() && skipTurnSetAt.After(lastCallerAtSnap) {
 							silenceWait = remPlay + skipTurnSilenceGrace
 						}
+						silenceArmedAt := time.Now().UnixMilli()
+						silenceEvent := "silence_timeout"
+						if gCfg.Enabled && gCfg.CheckTalkingToSelf {
+							silenceEvent = "guardian_alert"
+						}
 						silenceTimer = time.AfterFunc(silenceWait, func() {
 							if callEnding.Load() || sessionCtx.Err() != nil {
+								return
+							}
+							// Alguém falou depois de o temporizador ser armado (o Agent emendou outra fala ou a
+							// transcrição do Caller chegou atrasada): não há silêncio; o próximo fim de turno rearma.
+							if lastSpeechActivityMS.Load() > silenceArmedAt {
 								return
 							}
 							skipTurnUntil.Store(0)
@@ -1393,7 +1437,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									"reason":          "Cliente em silêncio prolongado após fala do agente — perguntando se ainda está na linha",
 									"model":           gCfg.Model,
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", alertPayload)
+								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, silenceEvent, alertPayload)
 								_ = getProvSess().SendText("SISTEMA: O cliente está em silêncio na linha. Pergunte de forma curta e natural: 'Alô, você ainda está me ouvindo?' e aguarde a resposta.")
 							} else {
 								alertPayload := map[string]any{
@@ -1403,7 +1447,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									"reason":          "Cliente permaneceu mudo após tentativa de confirmação — encerrando chamada",
 									"model":           gCfg.Model,
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", alertPayload)
+								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, silenceEvent, alertPayload)
 								pendingHangupAfterTurn = true
 								pendingHangupReason = "caller_silent"
 								_ = getProvSess().SendText("SISTEMA: O cliente continua em silêncio na linha. Diga apenas uma despedida curta ('Como não estou conseguindo te ouvir, vou encerrar nossa ligação. Até logo!') e encerre em silêncio.")
@@ -2599,87 +2643,6 @@ func tokenizeTriggerWords(s string) []string {
 	}
 	flush()
 	return out
-}
-
-// matchProceduresByCallerTranscript avalia a fala atual do Caller contra o Nome, Trigger e domínio dos procedures ativos.
-func matchProceduresByCallerTranscript(callerText string, procs []store.ProcedureSnapshot) []store.ProcedureSnapshot {
-	foldedCaller := foldDiacriticsPT(callerText)
-	if len(foldedCaller) < 3 {
-		return nil
-	}
-	callerTokens := tokenizeTriggerWords(callerText)
-	callerSet := make(map[string]bool, len(callerTokens))
-	digitCount := 0
-	for _, r := range foldedCaller {
-		if r >= '0' && r <= '9' {
-			digitCount++
-		}
-	}
-	for _, t := range callerTokens {
-		callerSet[t] = true
-	}
-
-	var matched []store.ProcedureSnapshot
-	for _, p := range procs {
-		if !p.Active {
-			continue
-		}
-		procSpec := foldDiacriticsPT(p.Name + " " + p.Trigger)
-		procContent := foldDiacriticsPT(p.Content)
-		procTokens := tokenizeTriggerWords(p.Name + " " + p.Trigger)
-
-		isMatch := false
-		for _, pt := range procTokens {
-			if callerSet[pt] {
-				isMatch = true
-				break
-			}
-			// Correspondência por radical (>= 5 letras, ex: "boletos" <-> "boleto", "cadastral" <-> "cadastro")
-			if len(pt) >= 5 {
-				stem := pt[:5]
-				for ct := range callerSet {
-					if len(ct) >= 5 && strings.HasPrefix(ct, stem) {
-						isMatch = true
-						break
-					}
-				}
-			}
-			if isMatch {
-				break
-			}
-		}
-
-		// Regras semânticas de domínio para Boletos/Financeiro e Identificação/Autorização/Terceiros/CPF
-		if !isMatch {
-			if strings.Contains(procSpec, "boleto") || strings.Contains(procSpec, "segunda via") || strings.Contains(procSpec, "financeiro") {
-				for _, kw := range []string{"boleto", "segunda via", "2 via", "2a via", "fatura", "mensalidade", "pagamento", "pagar", "vencimento", "cobranca", "codigo de barras"} {
-					if strings.Contains(foldedCaller, kw) {
-						isMatch = true
-						break
-					}
-				}
-			}
-		}
-		if !isMatch {
-			if strings.Contains(procSpec, "identificacao") || strings.Contains(procSpec, "autorizacao") || strings.Contains(procSpec, "cpf") || strings.Contains(procSpec, "cadastr") || strings.Contains(procContent, "terceiro") || strings.Contains(procContent, "dependente") {
-				if digitCount >= 3 {
-					isMatch = true
-				} else {
-					for _, kw := range []string{"cpf", "cadastro", "cadastral", "marido", "esposa", "esposo", "mae", "pai", "filho", "filha", "dependente", "parente", "terceiro", "titular"} {
-						if strings.Contains(foldedCaller, kw) {
-							isMatch = true
-							break
-						}
-					}
-				}
-			}
-		}
-
-		if isMatch {
-			matched = append(matched, p)
-		}
-	}
-	return matched
 }
 
 type mcpToolBinding struct {
