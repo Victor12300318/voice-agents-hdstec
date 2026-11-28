@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -775,6 +776,8 @@ type openAILiveSession struct {
 	lastAudioAt              atomic.Int64
 	nextKeepaliveAt          atomic.Int64
 	lastOutputAt             atomic.Int64
+	overlapText              string // fala recente do Caller (protegido por mu)
+	overlapAt                int64
 	lastInterruptAt          atomic.Int64
 	lastDelegationAt         atomic.Int64
 	agentSpeaking            atomic.Bool
@@ -1084,9 +1087,19 @@ func (s *openAILiveSession) dispatch(data []byte) {
 			Delta string `json:"delta"`
 		}
 		if json.Unmarshal(data, &ev) == nil && ev.Delta != "" {
-			// Só emite EventInterrupted com debounce de 800ms se o agente estiver realmente falando no momento
+			// Só emite EventInterrupted com debounce de 800ms se o agente estiver realmente falando no momento.
+			// Um "ok", "uhum" ou "tá bom" do Caller enquanto o agente fala é só um sinal de que
+			// está ouvindo: não descarta o áudio já enviado, senão a fala do agente sai picotada.
 			nowMS := time.Now().UnixMilli()
-			if nowMS-s.lastOutputAt.Load() < 350 && nowMS-s.lastInterruptAt.Load() > 800 && s.agentSpeaking.CompareAndSwap(true, false) {
+			s.mu.Lock()
+			if nowMS-s.overlapAt > 1500 {
+				s.overlapText = ""
+			}
+			s.overlapAt = nowMS
+			s.overlapText += ev.Delta
+			overlap := s.overlapText
+			s.mu.Unlock()
+			if !isBackchannel(overlap) && nowMS-s.lastOutputAt.Load() < 350 && nowMS-s.lastInterruptAt.Load() > 800 && s.agentSpeaking.CompareAndSwap(true, false) {
 				s.lastInterruptAt.Store(nowMS)
 				s.events <- voice.Event{Type: voice.EventInterrupted}
 			}
@@ -1537,4 +1550,28 @@ func (s *openAISession) dispatch(data []byte) {
 		}
 		s.events <- voice.Event{Type: voice.EventTurnComplete}
 	}
+}
+
+// backchannelWords: palavras que o Caller diz só para mostrar que está acompanhando.
+var backchannelWords = map[string]bool{
+	"ok": true, "okay": true, "ta": true, "tá": true, "sim": true, "e": true, "é": true, "uhum": true, "aham": true, "ahã": true,
+	"hum": true, "hm": true, "ah": true, "certo": true, "isso": true, "entendi": true, "bom": true, "beleza": true,
+	"anotei": true, "anotado": true, "ótimo": true, "otimo": true, "perfeito": true, "blz": true, "uh": true, "um": true,
+}
+
+// isBackchannel diz se a fala é só um sinal curto de acompanhamento (até 3 palavras, todas da lista).
+func isBackchannel(text string) bool {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) })
+	if len(words) == 0 {
+		return true
+	}
+	if len(words) > 3 {
+		return false
+	}
+	for _, w := range words {
+		if !backchannelWords[w] {
+			return false
+		}
+	}
+	return true
 }
