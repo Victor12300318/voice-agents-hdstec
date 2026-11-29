@@ -69,6 +69,13 @@ func mergeLangfuseInput(stored langfuse.Config, in langfuseSettingsInput) (langf
 	if cfg.SecretKey == "" && (cfg.Host != "" || cfg.PublicKey != "") {
 		cfg.SecretKey = stored.SecretKey
 	}
+	// As duas chaves são fáceis de trocar de lugar; o Langfuse só responderia "credenciais inválidas".
+	if strings.HasPrefix(cfg.PublicKey, "sk-") {
+		return cfg, errors.New("o campo Chave pública recebeu uma chave secreta (sk-...); a chave pública começa com pk-")
+	}
+	if strings.HasPrefix(strings.TrimSpace(in.SecretKey), "pk-") {
+		return cfg, errors.New("o campo Chave secreta recebeu uma chave pública (pk-...); a chave secreta começa com sk-")
+	}
 	if cfg.Host != "" {
 		host, err := langfuse.BaseURL(cfg.Host)
 		if err != nil {
