@@ -83,10 +83,18 @@ func (rt *Runtime) exportLangfuse(ctx context.Context, orgID, convID string, inc
 	if conv.IsTest && !cfg.IncludeTests && !includeTest {
 		return fmt.Errorf("%w: conversa de teste", ErrLangfuseSkipped)
 	}
+	// A marca guarda para qual projeto (chave pública) a conversa foi. Trocar de projeto libera o
+	// envio de novo; marcas antigas, sem a chave, contam como "outro projeto".
 	var md map[string]json.RawMessage
 	_ = json.Unmarshal(conv.Metadata, &md)
-	if _, done := md[LangfuseKind]; done {
-		return fmt.Errorf("%w: já enviada", ErrLangfuseSkipped)
+	if raw, ok := md[LangfuseKind]; ok {
+		var mark struct {
+			PublicKey string `json:"public_key"`
+		}
+		_ = json.Unmarshal(raw, &mark)
+		if mark.PublicKey == cfg.PublicKey {
+			return fmt.Errorf("%w: já enviada", ErrLangfuseSkipped)
+		}
 	}
 
 	execs, err := rt.Store.ListToolExecutions(ctx, orgID, convID)
@@ -112,6 +120,6 @@ func (rt *Runtime) exportLangfuse(ctx context.Context, orgID, convID string, inc
 	defer cancel()
 	_ = rt.Store.SetIntegrationStatus(saveCtx, orgID, LangfuseKind, status)
 	return rt.Store.MarkConversationExported(saveCtx, orgID, convID, LangfuseKind, map[string]any{
-		"exported_at": status.At, "trace_id": trace.ID,
+		"exported_at": status.At, "trace_id": trace.ID, "public_key": cfg.PublicKey,
 	})
 }

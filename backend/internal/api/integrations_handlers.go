@@ -192,7 +192,7 @@ func (s *Server) sendLangfuse(w http.ResponseWriter, r *http.Request) {
 	if in.Limit <= 0 || in.Limit > 500 {
 		in.Limit = 200
 	}
-	list, err := s.Store.ListUnexportedConversations(r.Context(), orgID, runtime.LangfuseKind, in.Days, in.Limit, cfg.IncludeTests)
+	list, err := s.Store.ListUnexportedConversations(r.Context(), orgID, runtime.LangfuseKind, cfg.PublicKey, in.Days, in.Limit, cfg.IncludeTests)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

@@ -95,15 +95,16 @@ func (s *Store) MarkConversationExported(ctx context.Context, orgID, convID, kin
 }
 
 // ListUnexportedConversations lista conversas encerradas dos últimos dias que ainda não foram
-// enviadas à integração, da mais recente para a mais antiga.
-func (s *Store) ListUnexportedConversations(ctx context.Context, orgID, kind string, days, limit int, includeTests bool) ([]string, error) {
+// enviadas ao destino atual da integração (target, ex.: a chave pública do projeto), da mais
+// recente para a mais antiga.
+func (s *Store) ListUnexportedConversations(ctx context.Context, orgID, kind, target string, days, limit int, includeTests bool) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id FROM conversations
 		WHERE organization_id = $1 AND status IN ('completed', 'failed')
 		  AND started_at >= now() - make_interval(days => $3)
-		  AND NOT (COALESCE(metadata, '{}'::jsonb) ? $2::text)
+		  AND COALESCE(metadata -> $2::text ->> 'public_key', '') <> $6
 		  AND ($5 OR NOT is_test)
-		ORDER BY started_at DESC LIMIT $4`, orgID, kind, days, limit, includeTests)
+		ORDER BY started_at DESC LIMIT $4`, orgID, kind, days, limit, includeTests, target)
 	if err != nil {
 		return nil, err
 	}
