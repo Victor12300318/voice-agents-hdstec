@@ -40,7 +40,6 @@ import {
   Globe,
   PhoneCall,
   Braces,
-  Send,
   Search,
   UserCircle2,
   ListTree,
@@ -63,7 +62,6 @@ import {
   Check,
   Copy,
   AlertCircle,
-  Plus,
   Trash2,
   X,
   ClipboardCheck,
@@ -392,9 +390,6 @@ export default function AgentEditor() {
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTab, activeBranchId, detail?.branches, activeProcedureId])
-  const [tags, setTags] = useState<string[]>([])
-  const [addingTag, setAddingTag] = useState(false)
-  const [newTagText, setNewTagText] = useState('')
 
   // Drawers laterais (Sheets) da coluna direita (Vozes, Ambiente de Áudio, Config de Voz, Idioma, LLM, Comportamento, Variáveis)
   const [activeRightDrawer, setActiveRightDrawer] = useState<
@@ -1317,15 +1312,6 @@ export default function AgentEditor() {
               Pré-visualização
             </button>
 
-            <button
-              type="button"
-              onClick={() => navigate(`/agents/${id}/test`)}
-              className="hidden lg:inline-flex whitespace-nowrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs font-medium text-zinc-800 shadow-2xs transition-colors"
-            >
-              <Send className="w-3.5 h-3.5 text-sky-500 fill-sky-500" />
-              Construa com o Architect
-            </button>
-
             {/* Botão Publicar com bolinha laranja quando há mudanças no Draft (Igual às Imagens 1 e 2) */}
             <div className="relative inline-flex items-center">
               <button
@@ -1531,68 +1517,8 @@ export default function AgentEditor() {
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="text-2xl font-bold tracking-tight text-zinc-950">Agente</h1>
-                  <button
-                    type="button"
-                    onClick={() => selectSection('skills')}
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs text-zinc-700 shadow-2xs transition-colors"
-                  >
-                    <span className="px-1.5 py-0.2 rounded-full bg-zinc-950 text-white text-[10px] font-semibold">
-                      Novo
-                    </span>
-                    <span className="font-medium">Ver novas funcionalidades</span>
-                    <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
-                  </button>
                 </div>
 
-                {/* Linha de Tags (+ Adicionar tag) */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {tags.map((t, i) => (
-                    <span
-                      key={i}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-zinc-100 text-zinc-700 border border-zinc-200 text-xs font-medium"
-                    >
-                      {t}
-                      <button
-                        type="button"
-                        onClick={() => setTags(tags.filter((_, idx) => idx !== i))}
-                        className="text-zinc-400 hover:text-zinc-700"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-
-                  {addingTag ? (
-                    <input
-                      type="text"
-                      autoFocus
-                      value={newTagText}
-                      onChange={(e) => setNewTagText(e.target.value)}
-                      onBlur={() => setAddingTag(false)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && newTagText.trim()) {
-                          e.preventDefault()
-                          setTags([...tags, newTagText.trim()])
-                          setNewTagText('')
-                          setAddingTag(false)
-                        } else if (e.key === 'Escape') {
-                          setAddingTag(false)
-                        }
-                      }}
-                      placeholder="Nome da tag..."
-                      className="px-2.5 py-0.5 bg-white border border-zinc-300 rounded-lg text-xs text-zinc-900 focus:outline-none"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setAddingTag(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-50 border border-zinc-200/90 text-xs font-medium text-zinc-700 shadow-2xs transition-colors"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Adicionar tag
-                    </button>
-                  )}
-                </div>
               </div>
 
               {/* GRID DE 2 COLUNAS ASSIMÉTRICAS (Esquerda: Prompts | Direita: Vozes, Idioma, LLM, Comportamento) */}
@@ -1713,7 +1639,7 @@ export default function AgentEditor() {
                             title="Prompt do Speaker (Voz, Tom e Condução)"
                             subtitle="Define APENAS como o GPT-Live fala, escuta, faz pausas e conduz a conversa. Não coloque procedimentos nem regras de tools aqui."
                             showBookIcon={true}
-                            showWandButton={true}
+                            showWandButton={false}
                             shadedBg={true}
                             value={form.system_tools_config?.speaker_prompt || ''}
                             onChange={(next) =>
@@ -1830,7 +1756,7 @@ export default function AgentEditor() {
                             title="Prompt do Reasoner (Raciocínio, Regras e Ferramentas)"
                             subtitle="Executado pelo modelo delegado junto com todos os seus Procedimentos (Reasoner Skills) e Ferramentas/MCPs."
                             showBookIcon={true}
-                            showWandButton={true}
+                            showWandButton={false}
                             shadedBg={true}
                             value={form.system_prompt}
                             onChange={(next) => updateFormField({ system_prompt: next })}
@@ -1850,7 +1776,7 @@ export default function AgentEditor() {
                     <RichPromptCard
                       title="Prompt do sistema"
                       showBookIcon={true}
-                      showWandButton={true}
+                      showWandButton={false}
                       shadedBg={true}
                       value={form.system_prompt}
                       onChange={(next) => updateFormField({ system_prompt: next })}
@@ -2509,18 +2435,26 @@ export default function AgentEditor() {
               <h2 className="text-xl font-bold text-zinc-900">Painéis e Métricas de {form.name}</h2>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="p-5 bg-white border border-zinc-200 rounded-2xl">
-                  <span className="text-xs text-zinc-400">Total de Conversas</span>
+                  <span className="text-xs text-zinc-400">Conversas (últimas {agentConversations.length})</span>
                   <div className="text-2xl font-bold text-zinc-900 mt-1">
                     {agentConversations.length}
                   </div>
                 </div>
                 <div className="p-5 bg-white border border-zinc-200 rounded-2xl">
                   <span className="text-xs text-zinc-400">Procedimentos Ativos</span>
-                  <div className="text-2xl font-bold text-zinc-900 mt-1">{skills.length}</div>
+                  <div className="text-2xl font-bold text-zinc-900 mt-1">
+                    {skills.filter((p) => p.active !== false).length}
+                  </div>
                 </div>
                 <div className="p-5 bg-white border border-zinc-200 rounded-2xl">
                   <span className="text-xs text-zinc-400">Taxa de Conclusão</span>
-                  <div className="text-2xl font-bold text-emerald-600 mt-1">100%</div>
+                  <div className="text-2xl font-bold text-zinc-900 mt-1">
+                    {(() => {
+                      const ended = agentConversations.filter((c) => c.status === 'completed' || c.status === 'failed')
+                      if (ended.length === 0) return 'Sem dados'
+                      return `${Math.round((ended.filter((c) => c.status === 'completed').length / ended.length) * 100)}%`
+                    })()}
+                  </div>
                 </div>
               </div>
             </div>
