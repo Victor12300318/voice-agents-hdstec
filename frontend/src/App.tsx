@@ -9,7 +9,6 @@ import {
   ListTree,
   MessageSquare,
   BarChart2,
-  Settings,
   Users,
   LogOut,
   Search,
@@ -19,6 +18,7 @@ import {
   PanelLeft,
   MoreHorizontal,
   Activity,
+  Plus,
 } from 'lucide-react'
 import { api, type Me, type Agent } from './api'
 import Login from './pages/Login'
@@ -31,11 +31,10 @@ import SkillsPage from './pages/Skills'
 import MCPsPage from './pages/MCPs'
 import KnowledgeBases from './pages/KnowledgeBases'
 import AnalyticsPage from './pages/Analytics'
-import SettingsPage from './pages/Settings'
-import MembersPage from './pages/Members'
 import PhoneNumbersPage from './pages/PhoneNumbers'
 import ApiTokensPage from './pages/ApiTokens'
 import ObservabilityPage from './pages/Observability'
+import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import BrandLogo, { BRAND_NAME } from './components/BrandLogo'
 
 const ORB_GRADIENTS = [
@@ -49,7 +48,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
   const [sidebarAgents, setSidebarAgents] = useState<Agent[]>([])
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -67,6 +66,23 @@ export default function App() {
 
   useEffect(() => {
     loadMe()
+  }, [])
+
+  // ⌘K / Ctrl+K abre a paleta em qualquer tela; o editor do agente pede a abertura por evento.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+      }
+    }
+    const onOpen = () => setPaletteOpen(true)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('open-command-palette', onOpen)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('open-command-palette', onOpen)
+    }
   }, [])
 
   // Atualiza a lista rápida de agentes na sidebar quando navega
@@ -94,12 +110,41 @@ export default function App() {
     setMe(null)
   }
 
+  const paletteItems: PaletteItem[] = [
+    { id: 'new-agent', group: 'Ações rápidas', label: 'Criar agente', icon: Plus, run: () => navigate('/agents?novo=1') },
+    { id: 'all-agents', group: 'Ações rápidas', label: 'Todos os agentes', icon: Users, run: () => navigate('/agents') },
+    ...sidebarAgents.map((a) => ({
+      id: `agent-${a.id}`,
+      group: 'Agentes',
+      label: a.name,
+      hint: a.active ? undefined : 'Inativo',
+      keywords: a.id,
+      icon: AudioWaveform,
+      run: () => navigate(`/agents/${a.id}`),
+    })),
+    ...[
+      { label: 'Início', path: '/dashboard', icon: Home },
+      { label: 'Conversas', path: '/conversations', icon: MessageSquare },
+      { label: 'Base de conhecimento', path: '/knowledge', icon: FolderOpen },
+      { label: 'Ferramentas', path: '/mcps', icon: Wrench },
+      { label: 'Procedimentos', path: '/skills', icon: ListTree },
+      { label: 'Analytics', path: '/analytics', icon: BarChart2 },
+      { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
+      { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
+      { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
+    ].map((p) => ({ id: `page-${p.path}`, group: 'Espaço de trabalho', label: p.label, icon: p.icon, run: () => navigate(p.path) })),
+  ]
+  const palette = <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
+
   // Na tela de configuração de um Agente (/agents/:id), renderiza o workspace em tela cheia estilo ElevenLabs
   if (/^\/agents\/[^/]+$/.test(location.pathname)) {
     return (
-      <Routes>
-        <Route path="/agents/:id" element={<AgentEditor />} />
-      </Routes>
+      <>
+        <Routes>
+          <Route path="/agents/:id" element={<AgentEditor />} />
+        </Routes>
+        {palette}
+      </>
     )
   }
 
@@ -116,14 +161,12 @@ export default function App() {
   const monitorItems = [
     { label: 'Conversas', path: '/conversations', icon: MessageSquare },
     { label: 'Analytics', path: '/analytics', icon: BarChart2 },
-    { label: 'Usuários', path: '/organization/members', icon: Users },
   ]
 
   const deployItems = [
     { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
     { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
     { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
-    { label: 'Configurações', path: '/organization/settings', icon: Settings },
   ]
 
   const getPageTitle = () => {
@@ -137,7 +180,6 @@ export default function App() {
     if (location.pathname.startsWith('/phone-numbers')) return 'Telefonia'
     if (location.pathname.startsWith('/organization/tokens')) return 'Tokens de API'
     if (location.pathname.startsWith('/organization/observability')) return 'Observabilidade'
-    if (location.pathname.startsWith('/organization/members')) return 'Usuários'
     if (location.pathname.startsWith('/organization/settings')) return 'Configurações'
     return 'Agentes'
   }
@@ -172,7 +214,7 @@ export default function App() {
             <div className="flex justify-center">
               <button
                 type="button"
-                onClick={() => setSidebarCollapsed(false)}
+                onClick={() => setPaletteOpen(true)}
                 title="Pesquisar e criar"
                 className="w-9 h-9 rounded-xl bg-white border border-zinc-200/90 flex items-center justify-center text-zinc-500 hover:text-zinc-900 shadow-2xs"
               >
@@ -180,32 +222,20 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                navigate('/agents')
-              }}
-              className="flex items-center justify-between px-2.5 py-1.5 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-400 shadow-2xs"
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-400 shadow-2xs hover:border-zinc-300"
             >
-              <span className="flex items-center gap-2 truncate flex-1">
+              <span className="flex items-center gap-2 truncate">
                 <Search className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Pesquisar e criar"
-                  className="w-full bg-transparent text-xs text-zinc-800 placeholder-zinc-400 focus:outline-none"
-                />
+                <span className="truncate">Pesquisar e criar</span>
               </span>
               <span className="flex items-center gap-0.5 text-[10px] font-mono flex-shrink-0">
-                <kbd className="px-1 py-0.2 bg-zinc-100 border border-zinc-200 rounded text-zinc-500">
-                  ⌘
-                </kbd>
-                <kbd className="px-1 py-0.2 bg-zinc-100 border border-zinc-200 rounded text-zinc-500">
-                  K
-                </kbd>
+                <kbd className="px-1 py-0.2 bg-zinc-100 border border-zinc-200 rounded text-zinc-500">⌘</kbd>
+                <kbd className="px-1 py-0.2 bg-zinc-100 border border-zinc-200 rounded text-zinc-500">K</kbd>
               </span>
-            </form>
+            </button>
           )}
 
           {/* Item: Início */}
@@ -507,8 +537,6 @@ export default function App() {
                 <Route path="/knowledge" element={<KnowledgeBases />} />
                 <Route path="/phone-numbers" element={<PhoneNumbersPage />} />
                 <Route path="/analytics" element={<AnalyticsPage />} />
-                <Route path="/organization/settings" element={<SettingsPage />} />
-                <Route path="/organization/members" element={<MembersPage />} />
                 <Route path="/organization/tokens" element={<ApiTokensPage />} />
                 <Route path="/organization/observability" element={<ObservabilityPage />} />
                 <Route path="*" element={<Navigate to="/agents" replace />} />
@@ -517,6 +545,7 @@ export default function App() {
           </AnimatePresence>
         </main>
       </div>
+      {palette}
     </div>
   )
 }

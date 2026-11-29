@@ -53,7 +53,6 @@ import {
   MessageSquare,
   Triangle,
   Volume2,
-  PlusCircle,
   Info,
   Play,
   Square,
@@ -94,8 +93,9 @@ const FALLBACK_CATALOGS: ProviderCatalog[] = [
     ],
     languages: [
       { id: 'pt-BR', label: 'Português (Brasil)', default: true },
-      { id: 'en-US', label: 'English (US)' },
-      { id: 'es-ES', label: 'Español' },
+      { id: 'pt-PT', label: 'Português (Portugal)' },
+      { id: 'en', label: 'Inglês' },
+      { id: 'es', label: 'Espanhol' },
     ],
     max_session_seconds: 900,
     input_sample_rate: 16000,
@@ -138,8 +138,9 @@ const FALLBACK_CATALOGS: ProviderCatalog[] = [
     ],
     languages: [
       { id: 'pt-BR', label: 'Português (Brasil)', default: true },
-      { id: 'en-US', label: 'English (US)' },
-      { id: 'es-ES', label: 'Español' },
+      { id: 'pt-PT', label: 'Português (Portugal)' },
+      { id: 'en', label: 'Inglês' },
+      { id: 'es', label: 'Espanhol' },
     ],
     max_session_seconds: 1800,
     input_sample_rate: 16000,
@@ -147,10 +148,12 @@ const FALLBACK_CATALOGS: ProviderCatalog[] = [
   },
 ]
 
-const LANGUAGE_FLAGS: Record<string, { flag: string; label: string }> = {
-  'pt-BR': { flag: '🇧🇷', label: 'Português (Brasil)' },
-  'en-US': { flag: '🇺🇸', label: 'English (US)' },
-  'es-ES': { flag: '🇪🇸', label: 'Español' },
+// Bandeira de cada idioma do catálogo do provedor (os rótulos vêm do catálogo).
+const LANGUAGE_FLAGS: Record<string, string> = {
+  'pt-BR': '🇧🇷',
+  'pt-PT': '🇵🇹',
+  en: '🇺🇸',
+  es: '🇪🇸',
 }
 
 const VOICE_TRAITS_MAP: Record<string, { badge: string; tooltip: string }> = {
@@ -397,16 +400,11 @@ export default function AgentEditor() {
   const [activeRightDrawer, setActiveRightDrawer] = useState<
     | null
     | 'voices'
-    | 'voice_settings'
-    | 'audio_env'
     | 'language'
     | 'llm'
     | 'behavior'
     | 'variables'
   >(null)
-  const [ttsFormat, setTtsFormat] = useState('ulaw_8000')
-  const [audioFilter, setAudioFilter] = useState('telefone_claro')
-  const [bgSoundEnabled, setBgSoundEnabled] = useState(false)
 
   // Modal de renomear agente (•••)
   const [isRenameModalOpen, setIsRenameModalOpen] = useState(false)
@@ -1009,9 +1007,9 @@ export default function AgentEditor() {
       label: form.model,
     }
 
-  const currentLangMeta = LANGUAGE_FLAGS[form.language] || {
-    flag: '🌐',
-    label: form.language,
+  const currentLangMeta = {
+    flag: LANGUAGE_FLAGS[form.language] || '🌐',
+    label: currentCatalog.languages.find((l) => l.id === form.language)?.label || form.language,
   }
 
   const selectSection = (sec: ActiveSection) => {
@@ -1048,7 +1046,7 @@ export default function AgentEditor() {
             <div className="flex justify-center">
               <button
                 type="button"
-                onClick={() => setSidebarCollapsed(false)}
+                onClick={() => window.dispatchEvent(new Event('open-command-palette'))}
                 title="Pesquisar e criar (⌘K)"
                 className="w-9 h-9 rounded-xl bg-white border border-zinc-200/90 flex items-center justify-center text-zinc-500 hover:text-zinc-900 shadow-2xs"
               >
@@ -1056,7 +1054,11 @@ export default function AgentEditor() {
               </button>
             </div>
           ) : (
-            <div className="flex items-center justify-between px-2.5 py-1.5 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-400 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('open-command-palette'))}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-400 shadow-2xs hover:border-zinc-300"
+            >
               <span className="flex items-center gap-2 truncate">
                 <Search className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
                 <span className="truncate">Pesquisar e criar</span>
@@ -1069,7 +1071,7 @@ export default function AgentEditor() {
                   K
                 </kbd>
               </span>
-            </div>
+            </button>
           )}
 
           {/* Card do Agente e Branch (Voltar para o espaço de trabalho + Orbe Jessica + Main) */}
@@ -1892,52 +1894,6 @@ export default function AgentEditor() {
                           Selecione a voz que o agente usa nas conversas.
                         </p>
                       </div>
-                      <div className="flex items-center gap-1 flex-shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setActiveRightDrawer('audio_env')}
-                          onMouseEnter={(e) =>
-                            setCursorTooltip({
-                              text: 'Ambiente de áudio',
-                              x: e.clientX,
-                              y: e.clientY,
-                            })
-                          }
-                          onMouseMove={(e) =>
-                            setCursorTooltip({
-                              text: 'Ambiente de áudio',
-                              x: e.clientX,
-                              y: e.clientY,
-                            })
-                          }
-                          onMouseLeave={() => setCursorTooltip(null)}
-                          className="w-7 h-7 rounded-lg border border-zinc-200/90 bg-white hover:bg-zinc-50 flex items-center justify-center text-zinc-600 shadow-2xs transition-colors"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveRightDrawer('voice_settings')}
-                          onMouseEnter={(e) =>
-                            setCursorTooltip({
-                              text: 'Configurações comuns de voz',
-                              x: e.clientX,
-                              y: e.clientY,
-                            })
-                          }
-                          onMouseMove={(e) =>
-                            setCursorTooltip({
-                              text: 'Configurações comuns de voz',
-                              x: e.clientX,
-                              y: e.clientY,
-                            })
-                          }
-                          onMouseLeave={() => setCursorTooltip(null)}
-                          className="w-7 h-7 rounded-lg border border-zinc-200/90 bg-white hover:bg-zinc-50 flex items-center justify-center text-zinc-600 shadow-2xs transition-colors"
-                        >
-                          <Settings className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
                     </div>
 
                     <div className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden shadow-2xs divide-y divide-zinc-100 text-xs">
@@ -1960,14 +1916,6 @@ export default function AgentEditor() {
                         </div>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => setActiveRightDrawer('voices')}
-                        className="w-full px-3.5 py-2.5 flex items-center gap-2 text-zinc-500 hover:text-zinc-800 hover:bg-zinc-50/70 transition-colors text-left"
-                      >
-                        <PlusCircle className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>Adicionar voz adicional</span>
-                      </button>
                     </div>
                   </div>
 
@@ -2000,14 +1948,6 @@ export default function AgentEditor() {
                         </div>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => setActiveRightDrawer('language')}
-                        className="w-full px-3.5 py-2.5 flex items-center gap-2 text-zinc-500 hover:text-zinc-800 hover:bg-zinc-50/70 transition-colors text-left"
-                      >
-                        <PlusCircle className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>Adicionar idiomas adicionais</span>
-                      </button>
                     </div>
                   </div>
 
@@ -2782,105 +2722,7 @@ export default function AgentEditor() {
         </div>
       </Sheet>
 
-      {/* 2. Gaveta: Configurações comuns de voz (Igual ao Frame 4 do vídeo!) */}
-      <Sheet
-        open={activeRightDrawer === 'voice_settings'}
-        onClose={() => setActiveRightDrawer(null)}
-        side="right"
-        sizeClass="max-w-md"
-      >
-        <div className="p-6 space-y-6 text-xs">
-          <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-            <div className="flex items-center gap-2 font-semibold text-sm text-zinc-900">
-              <Settings className="w-4 h-4 text-zinc-700" />
-              Configurações comuns de voz
-            </div>
-            <button onClick={() => setActiveRightDrawer(null)} className="text-zinc-400 hover:text-zinc-700">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
 
-          <div className="space-y-2">
-            <label className="block font-semibold text-zinc-900">Formato de saída TTS</label>
-            <p className="text-zinc-500 leading-relaxed">
-              Selecione o formato de saída de áudio para chamadas telefônicas (Twilio / SIP) e Web.
-            </p>
-            <select
-              value={ttsFormat}
-              onChange={(e) => setTtsFormat(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-white border border-zinc-200 rounded-xl font-medium text-zinc-900"
-            >
-              <option value="ulaw_8000">μ-law 8000 Hz (Telefonia SIP / Twilio)</option>
-              <option value="pcm_16000">PCM 16000 Hz</option>
-              <option value="pcm_24000">PCM 24000 Hz (Alta Definição Web)</option>
-            </select>
-          </div>
-
-          <div className="space-y-2">
-            <label className="block font-semibold text-zinc-900">
-              Tipo de normalização de texto (apenas voz)
-            </label>
-            <p className="text-zinc-500 leading-relaxed">
-              Converte números, valores monetários e datas em palavras por extenso para pronúncia natural.
-            </p>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-zinc-100 rounded-xl">
-              <button
-                type="button"
-                className="py-2 rounded-lg bg-white text-zinc-900 font-semibold shadow-2xs"
-              >
-                Prompt do sistema
-              </button>
-              <button type="button" className="py-2 rounded-lg text-zinc-600 font-medium">
-                Automático
-              </button>
-            </div>
-          </div>
-        </div>
-      </Sheet>
-
-      {/* 3. Gaveta: Ambiente de áudio (Igual ao Frame 5 do vídeo!) */}
-      <Sheet
-        open={activeRightDrawer === 'audio_env'}
-        onClose={() => setActiveRightDrawer(null)}
-        side="right"
-        sizeClass="max-w-md"
-      >
-        <div className="p-6 space-y-6 text-xs">
-          <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-            <div className="flex items-center gap-2 font-semibold text-sm text-zinc-900">
-              <Volume2 className="w-4 h-4 text-zinc-700" />
-              Ambiente de áudio
-            </div>
-            <button onClick={() => setActiveRightDrawer(null)} className="text-zinc-400 hover:text-zinc-700">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            <label className="block font-semibold text-zinc-900">Filtro de voz</label>
-            <p className="text-zinc-500 leading-relaxed">
-              Aplique um filtro de áudio à voz do agente para mudar como a voz soa na linha.
-            </p>
-            <select
-              value={audioFilter}
-              onChange={(e) => setAudioFilter(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-white border border-zinc-200 rounded-xl font-medium text-zinc-900"
-            >
-              <option value="telefone_claro">Telefone com som claro</option>
-              <option value="estudio_limpo">Estúdio sem filtro (HD)</option>
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            <span className="font-medium text-zinc-800">Ativar som de fundo (Call Center suave)</span>
-            <Toggle
-              checked={bgSoundEnabled}
-              onChange={setBgSoundEnabled}
-              label="Ativar som de fundo"
-            />
-          </div>
-        </div>
-      </Sheet>
 
       {/* 4. Gaveta: Seleção de Idioma */}
       <Sheet
@@ -2901,7 +2743,9 @@ export default function AgentEditor() {
           </div>
 
           <div className="space-y-2">
-            {Object.entries(LANGUAGE_FLAGS).map(([code, meta]) => {
+            {currentCatalog.languages.map((lang) => {
+              const code = lang.id
+              const meta = { flag: LANGUAGE_FLAGS[code] || '🌐', label: lang.label }
               const isSelected = form.language === code
               return (
                 <button

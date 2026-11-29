@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { springStudio, transitionPopover } from '../components/motion'
 import {
@@ -34,6 +34,15 @@ export default function Agents() {
   const [creating, setCreating] = useState(false)
   const [isModalOpen, setIsModalOpen] = useState(false)
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  // "Criar agente" na paleta de comandos chega aqui como /agents?novo=1.
+  useEffect(() => {
+    if (searchParams.get('novo')) {
+      setIsModalOpen(true)
+      setSearchParams({}, { replace: true })
+    }
+  }, [searchParams, setSearchParams])
 
   const load = async () => {
     try {
