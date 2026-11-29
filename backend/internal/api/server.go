@@ -78,6 +78,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/tokens/{id}", s.requirePanel(http.HandlerFunc(s.revokeAPIToken)))
 	mux.HandleFunc("POST /api/mcp", s.handleMCP)
 
+	// Integração com o Langfuse (observabilidade), só pelo painel
+	mux.Handle("GET /api/integrations/langfuse", s.requirePanel(http.HandlerFunc(s.getLangfuse)))
+	mux.Handle("PUT /api/integrations/langfuse", s.requirePanel(http.HandlerFunc(s.saveLangfuse)))
+	mux.Handle("POST /api/integrations/langfuse/test", s.requirePanel(http.HandlerFunc(s.testLangfuse)))
+	mux.Handle("POST /api/integrations/langfuse/send", s.requirePanel(http.HandlerFunc(s.sendLangfuse)))
+
 	// Ferramentas (Tools) da Organization
 	mux.Handle("GET /api/tools", protected(s.listTools))
 	mux.Handle("POST /api/tools", protected(s.createTool))

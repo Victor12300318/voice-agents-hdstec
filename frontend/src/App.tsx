@@ -18,6 +18,7 @@ import {
   KeyRound,
   PanelLeft,
   MoreHorizontal,
+  Activity,
 } from 'lucide-react'
 import { api, type Me, type Agent } from './api'
 import Login from './pages/Login'
@@ -34,6 +35,7 @@ import SettingsPage from './pages/Settings'
 import MembersPage from './pages/Members'
 import PhoneNumbersPage from './pages/PhoneNumbers'
 import ApiTokensPage from './pages/ApiTokens'
+import ObservabilityPage from './pages/Observability'
 import BrandLogo, { BRAND_NAME } from './components/BrandLogo'
 
 const ORB_GRADIENTS = [
@@ -120,6 +122,7 @@ export default function App() {
   const deployItems = [
     { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
     { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
+    { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
     { label: 'Configurações', path: '/organization/settings', icon: Settings },
   ]
 
@@ -133,6 +136,7 @@ export default function App() {
     if (location.pathname.startsWith('/analytics')) return 'Analytics'
     if (location.pathname.startsWith('/phone-numbers')) return 'Telefonia'
     if (location.pathname.startsWith('/organization/tokens')) return 'Tokens de API'
+    if (location.pathname.startsWith('/organization/observability')) return 'Observabilidade'
     if (location.pathname.startsWith('/organization/members')) return 'Usuários'
     if (location.pathname.startsWith('/organization/settings')) return 'Configurações'
     return 'Agentes'
@@ -506,6 +510,7 @@ export default function App() {
                 <Route path="/organization/settings" element={<SettingsPage />} />
                 <Route path="/organization/members" element={<MembersPage />} />
                 <Route path="/organization/tokens" element={<ApiTokensPage />} />
+                <Route path="/organization/observability" element={<ObservabilityPage />} />
                 <Route path="*" element={<Navigate to="/agents" replace />} />
               </Routes>
             </motion.div>

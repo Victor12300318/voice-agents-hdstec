@@ -636,6 +636,7 @@ func (rt *Runtime) RunSessionWithOptions(
 			rt.Log.Error("provider_connect_failed", "conversation_id", conv.ID, "provider", cfg.Provider, "error", err)
 			recordEventAsync("error", map[string]any{"phase": "connect", "error": err.Error()})
 			endCall("failed", "provider_error")
+			go rt.exportLangfuseAsync(orgID, conv.ID)
 			sendJSON(serverMessage{Type: "error", Message: fmt.Sprintf("falha ao conectar com o Voice Provider: %v", err)})
 			return
 		}
@@ -2628,9 +2629,13 @@ func (rt *Runtime) RunSessionWithOptions(
 
 	cancelSession()
 	finalCost := endCall(finalStatus, finalReason)
-	if postCallEnabled(postCallCfg) {
-		go rt.runPostCall(orgID, conv.ID, postCallAgentName, *postCallCfg)
-	}
+	// Pós-chamada (análise e webhook) e, depois dela, o envio ao Langfuse já com a análise.
+	go func() {
+		if postCallEnabled(postCallCfg) {
+			rt.runPostCall(orgID, conv.ID, postCallAgentName, *postCallCfg)
+		}
+		rt.exportLangfuseAsync(orgID, conv.ID)
+	}()
 	_ = sendJSON(serverMessage{
 		Type:    "ended",
 		Reason:  finalReason,

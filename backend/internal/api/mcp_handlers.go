@@ -101,13 +101,18 @@ var mcpDeniedRoutes = map[string]bool{
 	"GET /api/tokens":                   true,
 	"POST /api/tokens":                  true,
 	"DELETE /api/tokens/{id}":           true,
+	// Integrações definem para onde as conversas são enviadas: só pelo painel.
+	"GET /api/integrations/langfuse":       true,
+	"PUT /api/integrations/langfuse":       true,
+	"POST /api/integrations/langfuse/test": true,
+	"POST /api/integrations/langfuse/send": true,
 }
 
 func mcpPathAllowed(path string) bool {
 	if !strings.HasPrefix(path, "/api/") || strings.Contains(path, "..") {
 		return false
 	}
-	for _, p := range []string{"/api/tokens", "/api/telephony/", "/api/mcp", "/api/auth/login", "/api/auth/logout", "/api/voices/preview"} {
+	for _, p := range []string{"/api/tokens", "/api/integrations/", "/api/telephony/", "/api/mcp", "/api/auth/login", "/api/auth/logout", "/api/voices/preview"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
