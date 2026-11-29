@@ -18,7 +18,6 @@ import {
   Pencil,
   Search,
   Trash2,
-  Eye,
   X,
 } from 'lucide-react'
 import {
@@ -44,7 +43,6 @@ interface AgentVersioningPanelProps {
   agent: AgentDetail
   versions: AgentVersionSummary[]
   activeBranchId: string
-  viewingVersionId: string | null
   publishing: boolean
   onSelectBranch: (branchId: string) => void
   onSelectVersion: (versionId: string | null) => void
@@ -52,19 +50,20 @@ interface AgentVersioningPanelProps {
   onRefresh: () => Promise<void>
   /** Pedido vindo de fora do painel (seletor de branch, menu Publicar): abrir um diálogo. */
   intent?: { kind: 'create' | 'traffic'; n: number }
+  onIntentHandled?: () => void
 }
 
 export default function AgentVersioningPanel({
   agent,
   versions,
   activeBranchId,
-  viewingVersionId,
   publishing,
   onSelectBranch,
   onSelectVersion,
   onPublishToBranch,
   onRefresh,
   intent,
+  onIntentHandled,
 }: AgentVersioningPanelProps) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>('active')
@@ -136,6 +135,7 @@ export default function AgentVersioningPanel({
       syncTrafficFromBranches(agent.branches || [])
       setTrafficOpen(true)
     }
+    onIntentHandled?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent?.n])
 
@@ -530,18 +530,6 @@ export default function AgentVersioningPanel({
           <button type="button" onClick={() => setFeedbackMsg('')} aria-label="Fechar aviso" className="text-emerald-700 hover:text-emerald-900">
             <X className="w-4 h-4" />
           </button>
-        </div>
-      )}
-
-      {viewingVersionId && (
-        <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-center gap-3">
-          <Eye className="w-4 h-4 flex-shrink-0" />
-          <span className="flex-1">
-            O editor está mostrando a versão <span className="font-mono text-xs">{viewingVersionId}</span>, somente para leitura.
-          </span>
-          <Button size="sm" variant="secondary" onClick={() => onSelectVersion(null)}>
-            Voltar ao rascunho
-          </Button>
         </div>
       )}
 

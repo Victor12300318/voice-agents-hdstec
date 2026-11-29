@@ -314,7 +314,18 @@ func (s *Store) GetVersionByRef(ctx context.Context, orgID, agentID, ref string)
 	return v, json.Unmarshal(raw, &v.Snapshot)
 }
 
+// ListBranches lista as branches com as estatísticas do painel (criador, conversas, à frente/atrás).
 func (s *Store) ListBranches(ctx context.Context, orgID, agentID, userID string, includeArchived bool) ([]AgentBranch, error) {
+	out, err := s.listBranches(ctx, orgID, agentID, userID, includeArchived)
+	if err != nil {
+		return nil, err
+	}
+	s.branchStats(ctx, orgID, agentID, out)
+	return out, nil
+}
+
+// listBranches é a listagem sem estatísticas, usada no início de cada chamada.
+func (s *Store) listBranches(ctx context.Context, orgID, agentID, userID string, includeArchived bool) ([]AgentBranch, error) {
 	query := `
 		SELECT b.id, b.organization_id, b.agent_id, b.name, b.description, b.is_main, b.archived, b.traffic_percentage,
 		       b.parent_version_id, pv.version_code,
@@ -410,7 +421,6 @@ func (s *Store) ListBranches(ctx context.Context, orgID, agentID, userID string,
 			}
 		}
 	}
-	s.branchStats(ctx, orgID, agentID, out)
 	return out, nil
 }
 
@@ -698,7 +708,7 @@ func (s *Store) DeployTraffic(ctx context.Context, orgID, agentID, userID string
 // RouteVersionForConversation faz o roteamento determinístico baseado no conversation_id / call_sid.
 func (s *Store) RouteVersionForConversation(ctx context.Context, orgID string, ag Agent, routingKey string) (AgentConfig, *string, *string, error) {
 	if ag.VersioningEnabled {
-		branches, err := s.ListBranches(ctx, orgID, ag.ID, "", false)
+		branches, err := s.listBranches(ctx, orgID, ag.ID, "", false)
 		if err == nil && len(branches) > 0 {
 			h := fnv.New32a()
 			if routingKey == "" {

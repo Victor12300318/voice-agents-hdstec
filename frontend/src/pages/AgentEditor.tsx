@@ -363,6 +363,7 @@ export default function AgentEditor() {
   const [publishMenuOpen, setPublishMenuOpen] = useState(false)
   const [publishNoteOpen, setPublishNoteOpen] = useState(false)
   const [publishNote, setPublishNote] = useState('')
+  const [restoreOpen, setRestoreOpen] = useState(false)
   const [viewingVersionId, setViewingVersionId] = useState<string | null>(null)
 
   // Navegação & Sidebar (Expandida igual à Imagem 2 ou Recolhida em Ícones igual à Imagem 1)
@@ -566,6 +567,10 @@ export default function AgentEditor() {
 
   const saveDraft = async (overrideForm?: Partial<AgentUpdatePayload>) => {
     if (!form || !id) return
+    if (viewingVersionId) {
+      setMessage({ type: 'error', text: 'Você está vendo uma versão antiga, somente para leitura. Volte ao rascunho para editar.' })
+      return
+    }
     setSaving(true)
     setMessage(null)
     try {
@@ -1323,7 +1328,8 @@ export default function AgentEditor() {
               <button
                 type="button"
                 onClick={handlePublish}
-                disabled={publishing || saving}
+                disabled={publishing || saving || Boolean(viewingVersionId)}
+                title={viewingVersionId ? 'Volte ao rascunho para publicar, ou use Restaurar esta versão' : undefined}
                 className="inline-flex items-center px-3.5 py-1.5 rounded-l-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors"
               >
                 {publishing ? 'Publicando…' : 'Publicar'}
@@ -1345,7 +1351,7 @@ export default function AgentEditor() {
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={publishing || saving}
+                      disabled={publishing || saving || Boolean(viewingVersionId)}
                       onClick={() => {
                         setPublishMenuOpen(false)
                         setPublishNote('')
@@ -1436,6 +1442,48 @@ export default function AgentEditor() {
               <Button type="submit">Publicar</Button>
             </div>
           </form>
+        </Modal>
+
+        {viewingVersionId && (
+          <div className="mx-6 mt-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900 flex flex-wrap items-center gap-3">
+            <span className="flex-1 min-w-[240px]">
+              Você está vendo a versão{' '}
+              <strong className="font-semibold">v{versionsList.find((v) => v.version_id === viewingVersionId)?.version ?? '?'}</strong>, somente
+              para leitura. Nada do que você mudar aqui é salvo.
+            </span>
+            <Button size="sm" variant="secondary" onClick={() => switchBranch(activeBranchId)}>
+              Voltar ao rascunho
+            </Button>
+            <Button size="sm" disabled={publishing} onClick={() => setRestoreOpen(true)}>
+              Restaurar esta versão
+            </Button>
+          </div>
+        )}
+
+        <Modal open={restoreOpen} onClose={() => setRestoreOpen(false)}>
+          <div className="p-6 space-y-4">
+            <h3 className="text-base font-semibold text-zinc-900">
+              Restaurar a versão v{versionsList.find((v) => v.version_id === viewingVersionId)?.version ?? '?'}?
+            </h3>
+            <p className="text-sm text-zinc-600">
+              Uma nova versão será publicada com esta configuração e passa a valer para as chamadas desta branch. O rascunho atual da
+              branch é substituído. As versões anteriores continuam no histórico.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setRestoreOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                onClick={async () => {
+                  const n = versionsList.find((v) => v.version_id === viewingVersionId)?.version
+                  setRestoreOpen(false)
+                  await handlePublishToBranch(activeBranchId, `Restaurada a versão v${n ?? ''}`.trim())
+                }}
+              >
+                Restaurar versão
+              </Button>
+            </div>
+          </div>
         </Modal>
 
         {/* Banner de feedback rápido se houver mensagem */}
@@ -2127,9 +2175,9 @@ export default function AgentEditor() {
               agent={detail}
               versions={versionsList}
               activeBranchId={activeBranchId}
-              viewingVersionId={viewingVersionId}
               publishing={publishing}
               intent={versioningIntent}
+              onIntentHandled={() => setVersioningIntent(undefined)}
               onSelectBranch={async (bId) => {
                 setActiveBranchId(bId)
                 setViewingVersionId(null)
