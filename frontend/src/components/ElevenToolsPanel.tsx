@@ -10,13 +10,14 @@ import {
   Trash2,
   Settings,
   BookOpen,
-  ChevronDown,
+  Unlink,
   ArrowRightLeft,
   ShieldCheck,
   Plus,
   X,
 } from 'lucide-react'
 import Toggle from './Toggle'
+import Button from './Button'
 import Sheet from './Sheet'
 import {
   api,
@@ -73,6 +74,7 @@ export default function ElevenToolsPanel({
   const [subTab, setSubTab] = useState<'ferramentas' | 'mcp'>('ferramentas')
   const [kindFilter, setKindFilter] = useState<'all' | ToolCategory>('all')
   const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [newKindsOpen, setNewKindsOpen] = useState(false)
   const [existingSearch, setExistingSearch] = useState('')
 
   // Estado da Gaveta de Configuração de "Transferir para agente" (transfer_to_agent)
@@ -270,6 +272,7 @@ export default function ElevenToolsPanel({
   const unlinkedWorkspaceTools = tools.filter(
     (t) =>
       !enabledToolIds.includes(t.id) &&
+      !referencedByProceduresToolIds.includes(t.id) &&
       (t.name.toLowerCase().includes(existingSearch.toLowerCase()) ||
         (t.description || '').toLowerCase().includes(existingSearch.toLowerCase())),
   )
@@ -303,422 +306,340 @@ export default function ElevenToolsPanel({
     return <Webhook className="w-4 h-4 text-zinc-700 mt-0.5 flex-shrink-0" />
   }
 
+  const toolSubtitle = (t: ToolWithStats) =>
+    t.config?.url || (t.kind === 'client' ? 'Ferramenta de cliente' : t.kind === 'code' ? 'Código JavaScript' : t.description || '—')
+
+  const NEW_TOOL_KINDS: { kind: ToolCategory; label: string; icon: typeof Webhook }[] = [
+    { kind: 'webhook', label: 'Webhook', icon: Webhook },
+    { kind: 'client', label: 'Cliente', icon: Wrench },
+    { kind: 'mcp', label: 'Integração (MCP)', icon: Blocks },
+    { kind: 'code', label: 'Código', icon: Code2 },
+  ]
+
   const otherAgents = workspaceAgents.filter((a) => a.id !== currentAgentId)
 
   return (
-    <div
-      className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
-      onClick={() => setAddMenuOpen(false)}
-    >
-      {/* Coluna Principal (8 colunas): Tabela de Ferramentas do Agente */}
-      <div className="lg:col-span-8 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-2">
-            <h2 className="text-xl font-bold tracking-tight text-zinc-900 flex items-center gap-2">
-              Ferramentas
-              <BookOpen className="w-4 h-4 text-zinc-400" />
-            </h2>
-            <div className="inline-flex p-0.5 bg-zinc-100 rounded-xl border border-zinc-200/80">
-              {(['ferramentas', 'mcp'] as const).map((tabKey) => {
-                const isActive = subTab === tabKey
-                return (
-                  <button
-                    key={tabKey}
-                    type="button"
-                    onClick={() => setSubTab(tabKey)}
-                    className={`relative px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      isActive ? 'text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId="agent-tools-subtab-pill"
-                        transition={springTabPill}
-                        className="absolute inset-0 rounded-lg bg-white shadow-2xs"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="relative z-10">
-                      {tabKey === 'ferramentas' ? 'Ferramentas' : 'MCP'}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
+    <div className="space-y-5" onClick={() => setAddMenuOpen(false)}>
+      {/* Título à esquerda, "Adicionar ferramenta" à direita, na largura toda */}
+      <div className="flex items-start justify-between gap-4">
+        <h2 className="text-2xl font-semibold tracking-tight text-zinc-950 flex items-center gap-2.5">
+          Ferramentas
+          <BookOpen className="w-4 h-4 text-zinc-400" />
+        </h2>
 
-          {/* Botão "Adicionar ferramenta" com menu para criar nova ou vincular existente do workspace */}
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setAddMenuOpen(!addMenuOpen)}
-              className="px-4 py-2 bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-semibold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>Adicionar ferramenta</span>
-              <ChevronDown className="w-3.5 h-3.5 text-zinc-300" />
-            </button>
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <Button
+            onClick={() => {
+              setAddMenuOpen(!addMenuOpen)
+              setNewKindsOpen(false)
+              setExistingSearch('')
+            }}
+            aria-haspopup="dialog"
+            aria-expanded={addMenuOpen}
+          >
+            Adicionar ferramenta
+          </Button>
 
-            <AnimatePresence>
-              {addMenuOpen && (
-                <motion.div
-                  key="add-tool-dropdown"
-                  initial={{ opacity: 0, scale: 0.96, y: -4 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96, y: -2 }}
-                  transition={transitionPopover}
-                  className="absolute right-0 top-11 z-30 w-80 bg-white border border-zinc-200/90 rounded-2xl shadow-xl p-2 text-xs space-y-2 origin-top-right"
-                >
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Criar nova ferramenta para este agente
+          <AnimatePresence>
+            {addMenuOpen && (
+              <motion.div
+                key="add-tool-dropdown"
+                role="dialog"
+                aria-label="Adicionar ferramenta"
+                initial={{ opacity: 0, scale: 0.97, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: -2 }}
+                transition={transitionPopover}
+                className="absolute right-0 top-full mt-2 z-30 w-[32rem] max-w-[calc(100vw-2rem)] bg-white border border-zinc-200 rounded-2xl shadow-xl origin-top-right"
+              >
+                <div className="px-3 pt-3 pb-2 border-b border-zinc-100">
+                  <input
+                    autoFocus
+                    type="text"
+                    value={existingSearch}
+                    onChange={(e) => setExistingSearch(e.target.value)}
+                    placeholder="Pesquisar ferramentas…"
+                    aria-label="Pesquisar ferramentas do espaço de trabalho"
+                    className="w-full px-1 py-1 bg-transparent text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+                  />
                 </div>
 
-                <div className="space-y-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddMenuOpen(false)
-                      onOpenNewToolModal('webhook')
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center gap-2.5 text-left text-zinc-800 font-medium cursor-pointer"
-                  >
-                    <Webhook className="w-4 h-4 text-zinc-600" />
-                    <div>
-                      <div>Adicionar ferramenta webhook</div>
-                      <div className="text-[10px] text-zinc-400 font-normal">
-                        Chamar API HTTP externa ou fluxo n8n
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddMenuOpen(false)
-                      onOpenNewToolModal('client')
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center gap-2.5 text-left text-zinc-800 font-medium cursor-pointer"
-                  >
-                    <Wrench className="w-4 h-4 text-zinc-600" />
-                    <div>
-                      <div>Adicionar ferramenta cliente</div>
-                      <div className="text-[10px] text-zinc-400 font-normal">
-                        Executar ação no navegador ou SDK cliente
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddMenuOpen(false)
-                      onOpenNewToolModal('mcp')
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center gap-2.5 text-left text-zinc-800 font-medium cursor-pointer"
-                  >
-                    <Blocks className="w-4 h-4 text-zinc-600" />
-                    <div>
-                      <div>Adicionar ferramenta de integração (MCP)</div>
-                      <div className="text-[10px] text-zinc-400 font-normal">
-                        Conectar servidor Model Context Protocol
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddMenuOpen(false)
-                      onOpenNewToolModal('code')
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center gap-2.5 text-left text-zinc-800 font-medium cursor-pointer"
-                  >
-                    <Code2 className="w-4 h-4 text-zinc-600" />
-                    <div>
-                      <div>Adicionar ferramenta código</div>
-                      <div className="text-[10px] text-zinc-400 font-normal">
-                        Executar JavaScript customizado em sandbox
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddMenuOpen(false)
-                      openTransferAgentSettings()
-                    }}
-                    className="w-full px-3 py-2 rounded-xl hover:bg-zinc-50 flex items-center gap-2.5 text-left text-zinc-800 font-medium cursor-pointer"
-                  >
-                    <ArrowRightLeft className="w-4 h-4 text-zinc-600" />
-                    <div>
-                      <div>Transferir para agente de IA (transfer_to_agent)</div>
-                      <div className="text-[10px] text-zinc-400 font-normal">
-                        Encaminhar conversa para outro agente por condição
-                      </div>
-                    </div>
-                  </button>
+                <div className="max-h-80 overflow-y-auto p-1.5">
+                  {unlinkedWorkspaceTools.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-zinc-500">
+                      {existingSearch.trim()
+                        ? 'Nenhuma ferramenta com esse nome.'
+                        : 'Todas as ferramentas do espaço de trabalho já estão neste agente.'}
+                    </p>
+                  ) : (
+                    unlinkedWorkspaceTools.map((ut) => (
+                      <button
+                        key={ut.id}
+                        type="button"
+                        onClick={() => {
+                          onToggleTool(ut.id)
+                          setAddMenuOpen(false)
+                        }}
+                        className="w-full px-3 py-2 rounded-lg hover:bg-zinc-100 flex items-start gap-3 text-left"
+                      >
+                        {getToolIcon(ut)}
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-zinc-900 truncate">{ut.name}</span>
+                          <span className="block text-sm text-zinc-500 truncate">{toolSubtitle(ut)}</span>
+                        </span>
+                      </button>
+                    ))
+                  )}
                 </div>
 
-                {/* Vincular ferramenta existente do workspace */}
-                <div className="border-t border-zinc-100 pt-2 space-y-1.5">
-                  <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                    Vincular ferramenta existente do workspace
-                  </div>
-                  <div className="px-2">
-                    <input
-                      type="text"
-                      value={existingSearch}
-                      onChange={(e) => setExistingSearch(e.target.value)}
-                      placeholder="Filtrar ferramentas do workspace..."
-                      className="w-full px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-xs focus:outline-none focus:border-zinc-400"
-                    />
-                  </div>
-                  <div className="max-h-44 overflow-y-auto divide-y divide-zinc-50">
-                    {unlinkedWorkspaceTools.length === 0 ? (
-                      <div className="py-3 text-center text-[11px] text-zinc-400">
-                        Nenhuma outra ferramenta disponível no workspace.
-                      </div>
-                    ) : (
-                      unlinkedWorkspaceTools.map((ut) => (
+                <div className="p-2 border-t border-zinc-100">
+                  {newKindsOpen ? (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {NEW_TOOL_KINDS.map((k) => (
                         <button
-                          key={ut.id}
+                          key={k.kind}
                           type="button"
                           onClick={() => {
-                            onToggleTool(ut.id)
                             setAddMenuOpen(false)
+                            onOpenNewToolModal(k.kind)
                           }}
-                          className="w-full px-2.5 py-2 hover:bg-zinc-50 flex items-center justify-between gap-2 text-left rounded-lg cursor-pointer"
+                          className="px-3 py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 flex items-center gap-2 text-sm font-medium text-zinc-900 text-left"
                         >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-zinc-800 truncate">{ut.name}</div>
-                            <div className="text-[10px] text-zinc-400 truncate">
-                              {ut.description || ut.config?.url || '—'}
-                            </div>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-md bg-zinc-900 text-white text-[10px] font-medium flex-shrink-0">
-                            + Vincular
-                          </span>
+                          <k.icon className="w-4 h-4 text-zinc-600 flex-shrink-0" />
+                          {k.label}
                         </button>
-                      ))
-                    )}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setNewKindsOpen(true)}
+                      className="w-full py-2 rounded-xl border border-zinc-200 hover:bg-zinc-50 inline-flex items-center justify-center gap-2 text-sm font-medium text-zinc-900"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Nova ferramenta
+                    </button>
+                  )}
                 </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
+      </div>
 
-        {/* Busca + Filtros (+ Tipo, + Criador) */}
-        <div className="space-y-2.5">
+      <div className="inline-flex p-1 bg-zinc-100 rounded-xl">
+        {(['ferramentas', 'mcp'] as const).map((tabKey) => {
+          const isActive = subTab === tabKey
+          return (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => setSubTab(tabKey)}
+              className={`relative px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                isActive ? 'text-zinc-900' : 'text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="agent-tools-subtab-pill"
+                  transition={springTabPill}
+                  className="absolute inset-0 rounded-lg bg-white shadow-2xs"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10">{tabKey === 'ferramentas' ? 'Ferramentas' : 'MCP'}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Lista de ferramentas do agente */}
+        <div className="lg:col-span-7 space-y-3 min-w-0">
           <div className="relative">
             <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Pesquisar ferramentas deste agente..."
+              placeholder="Pesquisar ferramentas…"
+              aria-label="Pesquisar ferramentas deste agente"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 bg-white border border-zinc-200/90 rounded-xl text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-zinc-200 rounded-xl text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
             />
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const order: ('all' | ToolCategory)[] = ['all', 'webhook', 'client', 'mcp', 'code']
-                setKindFilter(order[(order.indexOf(kindFilter) + 1) % order.length])
-              }}
-              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                kindFilter !== 'all'
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
-              }`}
+
+          <label className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 border border-zinc-200 rounded-lg text-xs text-zinc-600 bg-white">
+            Tipo
+            <select
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value as 'all' | ToolCategory)}
+              className="py-1 bg-transparent text-zinc-900 font-medium focus:outline-none cursor-pointer"
             >
-              +{' '}
-              {kindFilter === 'all'
-                ? 'Tipo'
-                : kindFilter === 'webhook'
-                  ? 'Tipo: Webhook'
-                  : kindFilter === 'client'
-                    ? 'Tipo: Cliente'
-                    : kindFilter === 'mcp'
-                      ? 'Tipo: MCP'
-                      : 'Tipo: Código'}
-            </button>
-            <span className="px-2.5 py-1 rounded-lg border border-zinc-200 bg-white text-[11px] font-medium text-zinc-600">
-              + Criador
-            </span>
+              <option value="all">Todos</option>
+              <option value="webhook">Webhook</option>
+              <option value="client">Cliente</option>
+              <option value="mcp">MCP</option>
+              <option value="code">Código</option>
+            </select>
+          </label>
+
+          <div>
+            <div className="px-3 py-2.5 text-sm text-zinc-500 border-b border-zinc-200">Nome</div>
+            {filteredTools.length === 0 ? (
+              <p className="py-12 text-center text-sm text-zinc-500">
+                {search.trim() || kindFilter !== 'all' || subTab === 'mcp'
+                  ? 'Nenhuma ferramenta com esses filtros.'
+                  : 'Nenhuma ferramenta neste agente. Use "Adicionar ferramenta" para vincular ou criar uma.'}
+              </p>
+            ) : (
+              filteredTools.map((t, idx) => {
+                const isGlobal = enabledToolIds.includes(t.id)
+                const inProc = referencedByProceduresToolIds.includes(t.id)
+                return (
+                  <motion.div
+                    key={t.id}
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ ...springStudio, delay: Math.min(idx, 12) * 0.022 }}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onEditTool && onEditTool(t)}
+                    onKeyDown={(e) => e.key === 'Enter' && onEditTool && onEditTool(t)}
+                    className="group flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-zinc-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+                  >
+                    {getToolIcon(t)}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-zinc-900 truncate">{t.name}</div>
+                      <div className="text-sm text-zinc-500 truncate">{toolSubtitle(t)}</div>
+                    </div>
+                    {inProc && !isGlobal ? (
+                      <span
+                        title="Usada por um procedimento. Remova a referência no procedimento para desvincular esta ferramenta."
+                        aria-label="Vinculada por um procedimento"
+                        className="p-2 text-zinc-300"
+                      >
+                        <Unlink className="w-4 h-4" />
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        title={
+                          inProc
+                            ? 'Desvincular do agente (continua disponível no procedimento que a usa)'
+                            : 'Desvincular do agente'
+                        }
+                        aria-label={`Desvincular ${t.name} do agente`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onToggleTool(t.id)
+                        }}
+                        className="p-2 text-zinc-700 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      >
+                        <Unlink className="w-4 h-4" />
+                      </button>
+                    )}
+                  </motion.div>
+                )
+              })
+            )}
           </div>
         </div>
 
-        {/* Tabela de Ferramentas vinculadas a ESTE Agente */}
-        <div className="bg-white border border-zinc-200/80 rounded-2xl overflow-hidden shadow-2xs">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-100 text-[11px] text-zinc-400 font-medium">
-              <tr>
-                <th className="py-3 px-4">Nome</th>
-                <th className="py-3 px-3">Descrição</th>
-                <th className="py-3 px-3 text-center underline decoration-dotted underline-offset-4">
-                  Taxa de sucesso
-                </th>
-                <th className="py-3 px-3 text-center underline decoration-dotted underline-offset-4">
-                  Execuções
-                </th>
-                <th className="py-3 px-3 text-center">Disponível em</th>
-                <th className="py-3 px-4 text-right" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100">
-              {filteredTools.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-12 text-center text-zinc-400">
-                    Nenhuma ferramenta vinculada a este agente. Clique em{' '}
-                    <strong className="text-zinc-700">"Adicionar ferramenta"</strong> acima para
-                    criar ou vincular uma ferramenta existente.
-                  </td>
-                </tr>
-              ) : (
-                filteredTools.map((t, idx) => {
-                  const isGlobal = enabledToolIds.includes(t.id)
-                  const inProc = referencedByProceduresToolIds.includes(t.id)
-                  const execs = t.total_executions ?? 0
-                  const rate = execs > 0 ? Math.round(t.success_rate ?? 100) : 100
+        {/* Ferramentas do sistema */}
+        <div className="lg:col-span-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-medium text-zinc-900 flex items-center gap-1.5">
+              Ferramentas do sistema
+              <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
+            </h3>
+            <p className="text-sm text-zinc-500 mt-0.5">
+              Permite que o agente execute ações integradas.
+            </p>
+          </div>
 
-                  let rateBadge = 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  if (rate < 75) {
-                    rateBadge = 'bg-red-50 text-red-700 border-red-200'
-                  } else if (rate < 95) {
-                    rateBadge = 'bg-amber-50 text-amber-800 border-amber-200'
-                  }
+          <div className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden shadow-2xs divide-y divide-zinc-100 text-sm">
+            <div className="px-4 py-2.5 bg-zinc-50/50 font-medium text-zinc-800 text-sm">
+              {activeSysCount} {activeSysCount === 1 ? 'ferramenta ativa' : 'ferramentas ativas'}
+            </div>
 
-                  return (
-                    <motion.tr
-                      key={t.id}
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ ...springStudio, delay: Math.min(idx, 12) * 0.022 }}
-                      onClick={() => onEditTool && onEditTool(t)}
-                      className="hover:bg-zinc-50/70 transition-colors cursor-pointer"
-                    >
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-start gap-2.5">
-                          {getToolIcon(t)}
-                          <div className="min-w-0 max-w-[190px]">
-                            <div className="font-semibold text-zinc-900 truncate">{t.name}</div>
-                            <div className="text-[11px] font-mono text-zinc-400 truncate">
-                              {t.config?.url ||
-                                (t.kind === 'client'
-                                  ? 'Client Tool'
-                                  : t.kind === 'code'
-                                    ? 'JavaScript Sandbox'
-                                    : '—')}
-                            </div>
-                          </div>
+            {SYSTEM_TOOLS_LIST.map((st) => {
+              const isChecked = systemTools.includes(st.id)
+              return (
+                <div
+                  key={st.id}
+                  className="px-4 py-3 flex items-center justify-between hover:bg-zinc-50/60 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Toggle
+                      checked={isChecked}
+                      onChange={() => {
+                        if (
+                          st.id === 'transferir_agente' &&
+                          !isChecked &&
+                          configuredTransfersCount === 0
+                        ) {
+                          onToggleSystemTool(st.id)
+                          openTransferAgentSettings()
+                        } else if (st.id === 'guardiao_jev' && !isChecked) {
+                          onToggleSystemTool(st.id)
+                          openGuardianSettings()
+                        } else {
+                          onToggleSystemTool(st.id)
+                        }
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (st.id === 'transferir_agente') {
+                            openTransferAgentSettings()
+                          } else if (st.id === 'transferir_numero') {
+                            setIsNumberTransferOpen(true)
+                          } else if (st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz') {
+                            openGuardianSettings()
+                          } else {
+                            onToggleSystemTool(st.id)
+                          }
+                        }}
+                        className={`font-medium text-left cursor-pointer ${
+                          isChecked
+                            ? 'text-zinc-900 underline decoration-dotted underline-offset-4'
+                            : 'text-zinc-600'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                      {st.id === 'transferir_agente' && configuredTransfersCount > 0 && (
+                        <div className="text-[10px] text-emerald-700 font-medium">
+                          {configuredTransfersCount}{' '}
+                          {configuredTransfersCount === 1
+                            ? 'regra de transferência configurada'
+                            : 'regras de transferência configuradas'}
                         </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 text-zinc-600 max-w-[180px]">
-                        <span className="line-clamp-2">{t.description || '—'}</span>
-                      </td>
-
-                      <td className="py-3.5 px-3 text-center">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border ${rateBadge}`}
+                      )}
+                      {st.id === 'transferir_numero' && (
+                        <div
+                          className={`text-[10px] font-medium ${
+                            numberTransferRulesCount > 0 ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
                         >
-                          {rate}%
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-3 text-center font-medium text-zinc-800">
-                        {execs}
-                      </td>
-
-                      <td
-                        className="py-3.5 px-3 text-center"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          {isGlobal && (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-emerald-50 text-emerald-800 border-emerald-200">
-                              Agente
-                            </span>
-                          )}
-                          {inProc && (
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-zinc-100 text-zinc-800 border-zinc-200">
-                              Procedimento
-                            </span>
-                          )}
+                          {numberTransferRulesCount === 0
+                            ? 'Sem regras: o agente pode discar qualquer número'
+                            : numberTransferRulesCount === 1
+                              ? '1 destino permitido'
+                              : `${numberTransferRulesCount} destinos permitidos`}
                         </div>
-                      </td>
+                      )}
+                      {st.id === 'guardiao_jev' && (
+                        <div className="text-[10px] text-emerald-700 font-medium">
+                          {systemToolsConfig?.guardian_jev?.model || 'typesafe/jev-router'} • Alucinação, Mudo e Caixa Postal
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
-                      <td
-                        className="py-3.5 px-4 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {isGlobal && (
-                          <button
-                            type="button"
-                            onClick={() => onToggleTool(t.id)}
-                            className="p-1.5 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                            title="Desvincular ferramenta deste agente"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </motion.tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Coluna Direita (4 colunas): Card "Ferramentas do sistema" */}
-      <div className="lg:col-span-4 space-y-3">
-        <div>
-          <h3 className="text-xs font-semibold text-zinc-900 flex items-center gap-1.5">
-            Ferramentas do sistema
-            <BookOpen className="w-3.5 h-3.5 text-zinc-400" />
-          </h3>
-          <p className="text-[11px] text-zinc-500 mt-0.5">
-            Permite que o agente execute ações integradas.
-          </p>
-        </div>
-
-        <div className="bg-white border border-zinc-200/90 rounded-2xl overflow-hidden shadow-2xs divide-y divide-zinc-100 text-xs">
-          <div className="px-4 py-2.5 bg-zinc-50/50 font-semibold text-zinc-700 text-[11px]">
-            {activeSysCount} {activeSysCount === 1 ? 'ferramenta ativa' : 'ferramentas ativas'}
-          </div>
-
-          {SYSTEM_TOOLS_LIST.map((st) => {
-            const isChecked = systemTools.includes(st.id)
-            return (
-              <div
-                key={st.id}
-                className="px-4 py-3 flex items-center justify-between hover:bg-zinc-50/60 transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Toggle
-                    checked={isChecked}
-                    onChange={() => {
-                      if (
-                        st.id === 'transferir_agente' &&
-                        !isChecked &&
-                        configuredTransfersCount === 0
-                      ) {
-                        onToggleSystemTool(st.id)
-                        openTransferAgentSettings()
-                      } else if (st.id === 'guardiao_jev' && !isChecked) {
-                        onToggleSystemTool(st.id)
-                        openGuardianSettings()
-                      } else {
-                        onToggleSystemTool(st.id)
-                      }
-                    }}
-                  />
-                  <div className="min-w-0">
+                  {st.hasSettings && (
                     <button
                       type="button"
                       onClick={() => {
@@ -728,74 +649,24 @@ export default function ElevenToolsPanel({
                           setIsNumberTransferOpen(true)
                         } else if (st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz') {
                           openGuardianSettings()
-                        } else {
-                          onToggleSystemTool(st.id)
                         }
                       }}
-                      className={`font-medium text-left cursor-pointer ${
-                        isChecked
-                          ? 'text-zinc-900 underline decoration-dotted underline-offset-4'
-                          : 'text-zinc-600'
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                    {st.id === 'transferir_agente' && configuredTransfersCount > 0 && (
-                      <div className="text-[10px] text-emerald-700 font-medium">
-                        {configuredTransfersCount}{' '}
-                        {configuredTransfersCount === 1
-                          ? 'regra de transferência configurada'
-                          : 'regras de transferência configuradas'}
-                      </div>
-                    )}
-                    {st.id === 'transferir_numero' && (
-                      <div
-                        className={`text-[10px] font-medium ${
-                          numberTransferRulesCount > 0 ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {numberTransferRulesCount === 0
-                          ? 'Sem regras: o agente pode discar qualquer número'
-                          : numberTransferRulesCount === 1
-                            ? '1 destino permitido'
-                            : `${numberTransferRulesCount} destinos permitidos`}
-                      </div>
-                    )}
-                    {st.id === 'guardiao_jev' && (
-                      <div className="text-[10px] text-emerald-700 font-medium">
-                        {systemToolsConfig?.guardian_jev?.model || 'typesafe/jev-router'} • Alucinação, Mudo e Caixa Postal
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {st.hasSettings && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (st.id === 'transferir_agente') {
-                        openTransferAgentSettings()
-                      } else if (st.id === 'transferir_numero') {
-                        setIsNumberTransferOpen(true)
-                      } else if (st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz') {
-                        openGuardianSettings()
+                      title={
+                        st.id === 'transferir_agente'
+                          ? 'Configurar regras de transferência entre agentes (transfer_to_agent)'
+                          : st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz'
+                            ? 'Configurar Guardião Jev via OpenRouter'
+                            : 'Configuração da ferramenta de sistema'
                       }
-                    }}
-                    title={
-                      st.id === 'transferir_agente'
-                        ? 'Configurar regras de transferência entre agentes (transfer_to_agent)'
-                        : st.id === 'guardiao_jev' || st.id === 'detectar_correio_voz'
-                          ? 'Configurar Guardião Jev via OpenRouter'
-                          : 'Configuração da ferramenta de sistema'
-                    }
-                    className="p-1.5 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <Settings className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            )
-          })}
+                      className="p-1.5 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
       </div>
 
