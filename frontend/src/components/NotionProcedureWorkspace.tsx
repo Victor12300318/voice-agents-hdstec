@@ -71,6 +71,8 @@ interface NotionProcedureWorkspaceProps {
   /** Procedimento a abrir ao carregar (vem da URL). */
   initialProcedureId?: string | null
   onActiveProcedureChange?: (id: string | null) => void
+  /** Abre os detalhes de uma ferramenta citada no procedimento. */
+  onOpenTool?: (tool: Tool) => void
 }
 
 type SlashView = 'root' | 'tools' | 'system_tools' | 'kb' | 'procedures'
@@ -101,6 +103,7 @@ export default function NotionProcedureWorkspace({
   readOnly = false,
   initialProcedureId,
   onActiveProcedureChange,
+  onOpenTool,
   onOpenImportSOP,
 }: NotionProcedureWorkspaceProps) {
   // Em telas estreitas a lista começa recolhida e abre por cima do editor.
@@ -385,7 +388,7 @@ export default function NotionProcedureWorkspace({
     }
     if (kind === 'tool') {
       const found = tools.find((t) => t.id === id || t.name === id)
-      return { label: found ? found.name : id, valid: !!found }
+      return { label: found ? found.name : id, valid: !!found, onClick: found && onOpenTool ? () => onOpenTool(found) : undefined }
     }
     const found = knowledgeBases.find((k) => k.id === id || k.name === id)
     return { label: found ? found.name : id, valid: !!found }
@@ -880,11 +883,21 @@ export default function NotionProcedureWorkspace({
                       {(showAllUsed ? usedResources : usedResources.slice(0, 3)).map((res) => (
                         <span
                           key={res.key}
+                          onClick={() => {
+                            const refId = res.key.slice(res.key.indexOf(':') + 1)
+                            if (res.kind === 'tool') {
+                              const t = tools.find((x) => x.id === refId || x.name === refId)
+                              if (t && onOpenTool) onOpenTool(t)
+                            } else if (res.kind === 'procedure') {
+                              const p = procedures.find((x) => x.id === refId || x.name === refId)
+                              if (p) selectProcedure(p)
+                            }
+                          }}
                           className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-medium border ${
                             res.valid
                               ? 'bg-white text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
                               : 'bg-red-50 text-red-700 border-red-200'
-                          }`}
+                          } ${res.valid && (res.kind === 'tool' || res.kind === 'procedure') ? 'cursor-pointer hover:bg-zinc-50' : ''}`}
                         >
                           {res.kind === 'procedure' && <ClipboardList className="w-3 h-3 text-zinc-600" />}
                           {res.kind === 'system_tool' && <Settings className="w-3 h-3 text-zinc-600" />}

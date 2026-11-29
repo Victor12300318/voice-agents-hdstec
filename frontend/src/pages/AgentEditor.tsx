@@ -2080,6 +2080,13 @@ export default function AgentEditor() {
                 readOnly={Boolean(viewingVersionId)}
                 initialProcedureId={activeProcedureId}
                 onActiveProcedureChange={setActiveProcedureId}
+                onOpenTool={(t) => {
+                  const full = availableTools.find((x) => x.id === t.id)
+                  if (!full) return
+                  setEditingAgentTool(full)
+                  setToolDrawerKind((full.kind as ToolCategory) || 'webhook')
+                  setIsToolModalOpen(true)
+                }}
                 procedures={skills.map((s) => ({ ...s, agent_id: detail.id }))}
                 tools={availableTools}
                 knowledgeBases={knowledgeBases}

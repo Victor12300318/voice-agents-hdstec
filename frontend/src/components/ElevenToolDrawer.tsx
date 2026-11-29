@@ -17,6 +17,7 @@ import {
   Check,
 } from 'lucide-react'
 import Sheet from './Sheet'
+import { ToolLogs, ToolOverview } from './ToolInsights'
 import {
   api,
   type ToolWithStats,
@@ -27,12 +28,15 @@ import {
 } from '../api'
 
 export type ToolCategory = 'webhook' | 'client' | 'mcp' | 'code'
+export type ToolDrawerTab = 'overview' | 'config' | 'mocks' | 'logs'
 
 interface ElevenToolDrawerProps {
   open: boolean
   onClose: () => void
   initialKind?: ToolCategory
   editingTool?: ToolWithStats | null
+  /** Aba aberta ao editar uma ferramenta existente. */
+  initialTab?: ToolDrawerTab
   onSaved: (savedTool: ToolWithStats) => void
 }
 
@@ -52,8 +56,15 @@ export default function ElevenToolDrawer({
   onClose,
   initialKind = 'webhook',
   editingTool = null,
+  initialTab = 'overview',
   onSaved,
 }: ElevenToolDrawerProps) {
+  // Ferramenta existente abre com Visão geral, Configurações, Mocks e Registros; a nova, só o formulário.
+  const [drawerTab, setDrawerTab] = useState<ToolDrawerTab>('config')
+  useEffect(() => {
+    if (open) setDrawerTab(editingTool ? initialTab : 'config')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingTool?.id, initialTab])
   const [kind, setKind] = useState<ToolCategory>(initialKind)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -1115,7 +1126,7 @@ export default function ElevenToolDrawer({
   }
 
   return (
-    <Sheet open={open} onClose={onClose} side="right" sizeClass="max-w-2xl">
+    <Sheet open={open} onClose={onClose} side="right" sizeClass={editingTool ? 'max-w-5xl' : 'max-w-2xl'}>
       <div className="h-full flex flex-col overflow-hidden bg-white text-zinc-900 font-sans">
         {/* =====================================================================
             CABEÇALHO DA GAVETA (Idêntico à Imagem 1: [Ícone] Título 📖 ... ×)
@@ -1125,7 +1136,15 @@ export default function ElevenToolDrawer({
             <div className="w-8 h-8 rounded-lg border border-zinc-200/90 bg-white flex items-center justify-center shadow-2xs text-zinc-800">
               <HeaderIcon className="w-4 h-4" />
             </div>
-            <div className="flex items-center gap-2">
+            {editingTool ? (
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-medium text-zinc-950 truncate">{editingTool.name}</h2>
+                <p className="text-sm text-zinc-500 truncate max-w-[60ch]">
+                  {(editingTool.config as any)?.url || headerMeta.title}
+                </p>
+              </div>
+            ) : null}
+            <div className={`flex items-center gap-2 ${editingTool ? 'hidden' : ''}`}>
               <h2 className="text-[15px] font-semibold text-zinc-950 tracking-tight">
                 {headerMeta.title}
               </h2>
@@ -1153,7 +1172,49 @@ export default function ElevenToolDrawer({
         {/* =====================================================================
             CORPO ROLÁVEL (Formulário Visual em Cards Cinzas OU Editor JSON)
            ===================================================================== */}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-5 space-y-4">
+        {editingTool && (
+          <div role="tablist" className="px-6 flex gap-5 border-b border-zinc-200 flex-shrink-0">
+            {(
+              [
+                ['overview', 'Visão geral'],
+                ['config', 'Configurações'],
+                ['mocks', 'Mocks'],
+                ['logs', 'Registros da ferramenta'],
+              ] as [ToolDrawerTab, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={drawerTab === id}
+                onClick={() => setDrawerTab(id)}
+                className={`py-3 text-sm font-medium border-b-2 -mb-px ${
+                  drawerTab === id ? 'border-zinc-900 text-zinc-950' : 'border-transparent text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {editingTool && (drawerTab === 'overview' || drawerTab === 'logs') && (
+          <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-6">
+            {drawerTab === 'overview' ? <ToolOverview tool={editingTool} /> : <ToolLogs tool={editingTool} />}
+          </div>
+        )}
+
+        <div
+          className={`flex-1 overflow-y-auto overscroll-contain px-6 py-5 space-y-4 ${
+            drawerTab === 'overview' || drawerTab === 'logs'
+              ? 'hidden'
+              : !editingTool || isJsonMode
+                ? ''
+                : drawerTab === 'mocks'
+                  ? '[&>*:not([data-mocks])]:hidden'
+                  : '[&>[data-mocks]]:hidden'
+          } ${editingTool ? 'max-w-3xl' : ''}`}
+        >
           {errorMsg && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
               <span>{errorMsg}</span>
@@ -2557,7 +2618,7 @@ export default function ElevenToolDrawer({
               {/* ===============================================================
                   CARD 7: MOCKS DE RESPOSTA (Imagem 3)
                  =============================================================== */}
-              <div className="bg-[#f7f7f8] border border-zinc-200/70 rounded-2xl p-4 space-y-3">
+              <div data-mocks className="bg-[#f7f7f8] border border-zinc-200/70 rounded-2xl p-4 space-y-3">
                 <div>
                   <h3 className="text-[13px] font-semibold text-zinc-900">Mocks de resposta</h3>
                   <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
@@ -2690,7 +2751,11 @@ export default function ElevenToolDrawer({
         {/* =====================================================================
             RODAPÉ FIXO DA GAVETA (Idêntico à Imagem 1: "</> Editar como JSON 📖" | "Cancelar" | "Adicionar ferramenta")
            ===================================================================== */}
-        <div className="px-6 py-3.5 border-t border-zinc-200/80 bg-white flex items-center justify-between flex-shrink-0">
+        <div
+          className={`px-6 py-3.5 border-t border-zinc-200/80 bg-white flex items-center justify-between flex-shrink-0 ${
+            drawerTab === 'overview' || drawerTab === 'logs' ? 'hidden' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
             <button
               type="button"
