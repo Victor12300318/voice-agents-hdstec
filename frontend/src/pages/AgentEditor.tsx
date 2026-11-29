@@ -364,6 +364,7 @@ export default function AgentEditor() {
   const [publishNoteOpen, setPublishNoteOpen] = useState(false)
   const [publishNote, setPublishNote] = useState('')
   const [restoreOpen, setRestoreOpen] = useState(false)
+  const [activeProcedureId, setActiveProcedureId] = useState<string | null>(() => searchParams.get('proc'))
   const [viewingVersionId, setViewingVersionId] = useState<string | null>(null)
 
   // Navegação & Sidebar (Expandida igual à Imagem 2 ou Recolhida em Ícones igual à Imagem 1)
@@ -381,9 +382,11 @@ export default function AgentEditor() {
     const isMain = detail?.branches?.find((b) => b.id === activeBranchId)?.is_main
     if (!activeBranchId || activeBranchId === 'Main' || isMain) next.delete('branch')
     else next.set('branch', activeBranchId)
+    if (currentTab === 'skills' && activeProcedureId) next.set('proc', activeProcedureId)
+    else next.delete('proc')
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTab, activeBranchId, detail?.branches])
+  }, [currentTab, activeBranchId, detail?.branches, activeProcedureId])
   const [tags, setTags] = useState<string[]>([])
   const [addingTag, setAddingTag] = useState(false)
   const [newTagText, setNewTagText] = useState('')
@@ -1011,10 +1014,6 @@ export default function AgentEditor() {
 
   const selectSection = (sec: ActiveSection) => {
     setCurrentTab(sec)
-    // Na ElevenLabs, ao clicar em Procedimentos, a sidebar principal recolhe em modo de ícones para dar espaço ao Workspace!
-    if (sec === 'skills') {
-      setSidebarCollapsed(true)
-    }
   }
 
   return (
@@ -2078,6 +2077,9 @@ export default function AgentEditor() {
                 agents={[detail]}
                 selectedAgentId={detail.id}
                 lockAgent={true}
+                readOnly={Boolean(viewingVersionId)}
+                initialProcedureId={activeProcedureId}
+                onActiveProcedureChange={setActiveProcedureId}
                 procedures={skills.map((s) => ({ ...s, agent_id: detail.id }))}
                 tools={availableTools}
                 knowledgeBases={knowledgeBases}

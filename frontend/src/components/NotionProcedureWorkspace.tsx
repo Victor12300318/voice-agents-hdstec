@@ -23,6 +23,9 @@ import {
   ChevronLeft,
   MoreHorizontal,
   Check,
+  Pencil,
+  Trash2,
+  Code2,
   AlertTriangle,
   FileUp,
   Sparkles,
@@ -38,6 +41,9 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import Toggle from './Toggle'
 import ProcedureEditorModal from './ProcedureEditorModal'
+import ProcedureContent, { type RefKind, type RefInfo } from './ProcedureContent'
+import Modal from './Modal'
+import Button from './Button'
 
 interface NotionProcedureWorkspaceProps {
   agents: Agent[]
@@ -60,6 +66,11 @@ interface NotionProcedureWorkspaceProps {
   }) => Promise<void>
   onDeleteProcedure: (proc: Skill) => Promise<void>
   onOpenImportSOP?: () => void
+  /** Versão antiga aberta no editor: nada é editado nem salvo. */
+  readOnly?: boolean
+  /** Procedimento a abrir ao carregar (vem da URL). */
+  initialProcedureId?: string | null
+  onActiveProcedureChange?: (id: string | null) => void
 }
 
 type SlashView = 'root' | 'tools' | 'system_tools' | 'kb' | 'procedures'
@@ -87,6 +98,9 @@ export default function NotionProcedureWorkspace({
   knowledgeBases,
   onSaveProcedure,
   onDeleteProcedure,
+  readOnly = false,
+  initialProcedureId,
+  onActiveProcedureChange,
   onOpenImportSOP,
 }: NotionProcedureWorkspaceProps) {
   // Em telas estreitas a lista começa recolhida e abre por cima do editor.
@@ -95,6 +109,8 @@ export default function NotionProcedureWorkspace({
   const [searchQuery, setSearchQuery] = useState('')
   const [sortAsc, setSortAsc] = useState(true)
   const [activeProcId, setActiveProcId] = useState<string | null>(null)
+  const activeIdRef = useRef<string | null>(null)
+  activeIdRef.current = activeProcId
 
   // Estado editável do documento aberto (estilo Notion da ElevenLabs)
   const [title, setTitle] = useState('')
@@ -129,6 +145,13 @@ export default function NotionProcedureWorkspace({
   const [structuredModalOpen, setStructuredModalOpen] = useState(false)
   const [showNewMenu, setShowNewMenu] = useState(false)
   const [showAllUsed, setShowAllUsed] = useState(false)
+  const [rowMenu, setRowMenu] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Skill | null>(null)
+  const [focusAt, setFocusAt] = useState<{ index: number; n: number } | undefined>()
+  const titleRef = useRef<HTMLInputElement | null>(null)
+  // Conta as alterações: um salvamento só marca "salvo" se nada mudou enquanto ele rodava.
+  const changeSeq = useRef(0)
+  const latest = useRef<{ dirty: boolean; save: () => Promise<void> }>({ dirty: false, save: async () => {} })
 
   const agentProcedures = useMemo(() => {
     const list = procedures.filter((p) => !selectedAgentId || p.agent_id === selectedAgentId)
@@ -147,14 +170,31 @@ export default function NotionProcedureWorkspace({
     [procedures, activeProcId],
   )
 
-  // Seleciona automaticamente o primeiro procedure da lista quando disponível
+  // Abre o procedimento da URL ou o primeiro da lista. A busca não troca o procedimento aberto.
+  const allAgentProcedures = useMemo(
+    () => procedures.filter((p) => !selectedAgentId || p.agent_id === selectedAgentId),
+    [procedures, selectedAgentId],
+  )
   useEffect(() => {
-    if (agentProcedures.length > 0 && (!activeProcId || !agentProcedures.some((p) => p.id === activeProcId))) {
-      selectProcedure(agentProcedures[0])
-    } else if (agentProcedures.length === 0) {
+    if (allAgentProcedures.length === 0) {
       setActiveProcId(null)
+      return
     }
-  }, [agentProcedures])
+    if (activeProcId && allAgentProcedures.some((p) => p.id === activeProcId)) return
+    const wanted = allAgentProcedures.find((p) => p.id === initialProcedureId)
+    const first = [...allAgentProcedures].sort((a, b) => a.name.localeCompare(b.name))[0]
+    selectProcedure(wanted || first)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allAgentProcedures])
+
+  useEffect(() => {
+    onActiveProcedureChange?.(activeProcId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProcId])
+
+  useEffect(() => {
+    changeSeq.current++
+  }, [title, triggerEnabled, triggerText, guardrails, content])
 
   // Auto-save com debounce quando o procedimento ativo possui alterações pendentes (dirty)
   useEffect(() => {
@@ -163,9 +203,19 @@ export default function NotionProcedureWorkspace({
       handleSave()
     }, 900)
     return () => clearTimeout(timer)
-  }, [dirty, activeProc, title, triggerEnabled, triggerText, guardrails, content])
+  }, [dirty, saving, activeProc, title, triggerEnabled, triggerText, guardrails, content])
+
+  // Ao sair da tela com alterações pendentes, salva antes.
+  useEffect(() => {
+    return () => {
+      if (latest.current.dirty) void latest.current.save()
+    }
+  }, [])
 
   const selectProcedure = (p: Skill) => {
+    if (p.id === activeProcId) return
+    if (dirty) void handleSave()
+    setRowMenu(null)
     setActiveProcId(p.id)
     setTitle(p.name)
     setGuardrails(p.guardrails || [])
@@ -281,7 +331,9 @@ export default function NotionProcedureWorkspace({
   }, [content, triggerText, triggerEnabled, procedures, tools, knowledgeBases])
 
   const handleSave = async () => {
-    if (!activeProc) return
+    if (!activeProc || readOnly) return
+    const seq = changeSeq.current
+    const procId = activeProc.id
     setSaving(true)
     try {
       await onSaveProcedure({
@@ -295,16 +347,53 @@ export default function NotionProcedureWorkspace({
         content,
         active: activeProc.active,
       })
-      setDirty(false)
-      setSavedToast(true)
-      setTimeout(() => setSavedToast(false), 2000)
+      // Se o usuário continuou digitando ou trocou de procedimento, o que está na tela ainda não foi salvo.
+      if (changeSeq.current === seq && activeIdRef.current === procId) {
+        setDirty(false)
+        setSavedToast(true)
+        setTimeout(() => setSavedToast(false), 2000)
+      }
     } finally {
       setSaving(false)
     }
   }
+  latest.current = { dirty: dirty && !readOnly, save: handleSave }
+
+  const handleDuplicate = async (proc: Skill) => {
+    setRowMenu(null)
+    if (readOnly) return
+    await onSaveProcedure({
+      agent_id: proc.agent_id || selectedAgentId || agents[0]?.id || '',
+      name: `${proc.name} (cópia)`,
+      type: proc.type || 'free_form',
+      description: proc.description || '',
+      trigger: proc.trigger || '',
+      guardrails: proc.guardrails || [],
+      content: proc.content || '',
+      active: proc.active,
+    })
+  }
+
+  const resolveRef = (kind: RefKind, id: string): RefInfo => {
+    if (kind === 'system_tool') {
+      const sys = SYSTEM_TOOLS_CATALOG.find((x) => x.id === id)
+      return { label: sys ? sys.label : id === 'end_call' ? 'Encerrar conversa' : 'Transferir para número', valid: true }
+    }
+    if (kind === 'procedure') {
+      const found = procedures.find((p) => p.id === id || p.name === id)
+      return { label: found ? found.name : id, valid: !!found, onClick: found ? () => selectProcedure(found) : undefined }
+    }
+    if (kind === 'tool') {
+      const found = tools.find((t) => t.id === id || t.name === id)
+      return { label: found ? found.name : id, valid: !!found }
+    }
+    const found = knowledgeBases.find((k) => k.id === id || k.name === id)
+    return { label: found ? found.name : id, valid: !!found }
+  }
 
   const handleCreateNewFreeForm = async () => {
     setShowNewMenu(false)
+    if (readOnly) return
     const targetAg = selectedAgentId || agents[0]?.id || ''
     if (!targetAg) return
     await onSaveProcedure({
@@ -322,133 +411,21 @@ export default function NotionProcedureWorkspace({
 
   // Insere comando ou referência na posição exata onde o usuário digitou '/'
   const insertSlashCommand = (snippet: string) => {
+    let caret: number
     if (slashCursorPos !== null && content[slashCursorPos - 1] === '/') {
       const before = content.slice(0, slashCursorPos - 1)
-      const after = content.slice(slashCursorPos)
-      const updated = `${before}${snippet}${after}`
-      pushContentHistory(updated)
+      pushContentHistory(`${before}${snippet}${content.slice(slashCursorPos)}`)
+      caret = before.length + snippet.length
     } else {
       const updated = `${content}${content.endsWith(' ') || content.endsWith('\n') || !content ? '' : ' '}${snippet}`
       pushContentHistory(updated)
+      caret = updated.length
     }
     setSlashOpen(false)
     setSlashView('root')
     setSlashSearch('')
-    setIsEditingContent(true)
-    setTimeout(() => textareaRef.current?.focus(), 20)
-  }
-
-  // Renderiza uma linha do documento convertendo tokens [tool id="..."], [procedure id="..."], [system_tool id="..."], [kb id="..."]
-  // em Pílulas Visuais Atômicas idênticas à Imagem 1 da ElevenLabs!
-  const renderRichLineWithPills = (line: string) => {
-    const tokenRegex =
-      /(\[(?:tool|kb|knowledge|procedure|system_tool)\s+id="[^"]+"\]|@\[(?:tool|kb|knowledge|procedure|system_tool):[^\]]+\]|\*\*[^*]+\*\*|\*[^*]+\*)/g
-    const parts = line.split(tokenRegex)
-
-    return parts.map((part, idx) => {
-      if (!part) return null
-
-      // Negrito **...**
-      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-        return (
-          <strong key={idx} className="font-semibold text-zinc-950">
-            {part.slice(2, -2)}
-          </strong>
-        )
-      }
-      // Itálico *...*
-      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-        return (
-          <em key={idx} className="italic">
-            {part.slice(1, -1)}
-          </em>
-        )
-      }
-
-      // Token de Referência Inline
-      const m1 = part.match(/^\[(tool|kb|knowledge|procedure|system_tool)\s+id="([^"]+)"\]$/)
-      const m2 = part.match(/^@\[(tool|kb|knowledge|procedure|system_tool):([^\]]+)\]$/)
-      const match = m1 || m2
-      if (match) {
-        const rawKind = match[1] === 'kb' ? 'knowledge' : match[1]
-        const id = match[2]
-
-        if (rawKind === 'system_tool') {
-          const sys = SYSTEM_TOOLS_CATALOG.find((s) => s.id === id)
-          const label = sys
-            ? sys.label
-            : id === 'end_call'
-              ? 'Encerrar conversa'
-              : 'Transferir para número'
-          return (
-            <span
-              key={idx}
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium bg-white text-zinc-950 border border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] align-baseline select-none"
-            >
-              <Settings className="w-3 h-3 text-zinc-600" />
-              {label}
-            </span>
-          )
-        }
-
-        if (rawKind === 'procedure') {
-          const found = procedures.find((p) => p.id === id || p.name === id)
-          return (
-            <span
-              key={idx}
-              onClick={(e) => {
-                e.stopPropagation()
-                if (found) selectProcedure(found)
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium border shadow-2xs align-baseline cursor-pointer ${
-                found
-                  ? 'bg-white hover:bg-zinc-50 text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors duration-75'
-                  : 'bg-red-50 text-red-700 border-red-200'
-              }`}
-            >
-              <ClipboardList className="w-3 h-3 text-zinc-600" />
-              {found ? found.name : id}
-            </span>
-          )
-        }
-
-        if (rawKind === 'tool') {
-          const found = tools.find((t) => t.id === id || t.name === id)
-          return (
-            <span
-              key={idx}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium border shadow-2xs align-baseline select-none ${
-                found
-                  ? 'bg-white text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
-                  : 'bg-red-50 text-red-700 border-red-200'
-              }`}
-            >
-              <Wrench className="w-3 h-3 text-zinc-600" />
-              {found ? found.name : id}
-            </span>
-          )
-        }
-
-        if (rawKind === 'knowledge') {
-          const found = knowledgeBases.find((k) => k.id === id || k.name === id)
-          return (
-            <span
-              key={idx}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mx-1 rounded-full text-xs font-medium border shadow-2xs align-baseline select-none ${
-                found
-                  ? 'bg-white text-zinc-950 border-black/10 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
-                  : 'bg-red-50 text-red-700 border-red-200'
-              }`}
-            >
-              <FolderOpen className="w-3 h-3 text-zinc-600" />
-              {found ? found.name : id}
-            </span>
-          )
-        }
-      }
-
-      return <span key={idx}>{part}</span>
-    })
+    if (isEditingContent) setTimeout(() => textareaRef.current?.focus(), 20)
+    else setFocusAt({ index: caret, n: Date.now() })
   }
 
   return (
@@ -479,8 +456,9 @@ export default function NotionProcedureWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => setShowNewMenu(!showNewMenu)}
-                title="Criar Procedimento"
+                onClick={() => !readOnly && setShowNewMenu(!showNewMenu)}
+                disabled={readOnly}
+                title="Adicionar procedimento"
                 className="p-1.5 text-zinc-800 hover:text-zinc-950 hover:bg-zinc-100 rounded-lg transition-colors duration-75"
               >
                 <Plus className="w-4 h-4" />
@@ -494,7 +472,7 @@ export default function NotionProcedureWorkspace({
                     className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-zinc-100 flex items-center gap-2 text-zinc-800 font-medium"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-zinc-600" />
-                    Novo Procedimento Livre
+                    Livre
                   </button>
                   <button
                     type="button"
@@ -505,7 +483,7 @@ export default function NotionProcedureWorkspace({
                     className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-zinc-100 flex items-center gap-2 text-zinc-800 font-medium"
                   >
                     <FileCode2 className="w-3.5 h-3.5 text-purple-600" />
-                    Procedimento Estruturado
+                    Estruturado
                   </button>
                   {onOpenImportSOP && (
                     <button
@@ -517,7 +495,7 @@ export default function NotionProcedureWorkspace({
                       className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-zinc-100 flex items-center gap-2 text-zinc-800 font-medium border-t border-zinc-100"
                     >
                       <FileUp className="w-3.5 h-3.5 text-blue-600" />
-                      Importar de SOP (From SOP)
+                      Importar
                     </button>
                   )}
                 </div>
@@ -609,17 +587,79 @@ export default function NotionProcedureWorkspace({
                         />
                       )}
                       {hasErr && <AlertTriangle className="w-3.5 h-3.5 text-red-500" />}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onDeleteProcedure(proc)
-                        }}
-                        title="Excluir procedimento"
-                        className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-400 hover:text-red-600 rounded transition-opacity"
-                      >
-                        <MoreHorizontal className="w-3.5 h-3.5" />
-                      </button>
+                      {!readOnly && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setRowMenu(rowMenu === proc.id ? null : proc.id)
+                            }}
+                            aria-label={`Opções do procedimento ${proc.name}`}
+                            aria-haspopup="menu"
+                            title="Opções do procedimento"
+                            className={`p-0.5 text-zinc-500 hover:text-zinc-900 rounded transition-opacity ${
+                              rowMenu === proc.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                            }`}
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                          {rowMenu === proc.id && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-30"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setRowMenu(null)
+                                }}
+                              />
+                              <div
+                                role="menu"
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 top-6 z-40 w-44 py-1 bg-white border border-zinc-200 rounded-xl shadow-lg text-sm font-normal text-zinc-800"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setRowMenu(null)
+                                    selectProcedure(proc)
+                                    setTimeout(() => {
+                                      titleRef.current?.focus()
+                                      titleRef.current?.select()
+                                    }, 60)
+                                  }}
+                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-zinc-100 text-left"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-zinc-500" />
+                                  Renomear
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => handleDuplicate(proc)}
+                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-zinc-100 text-left"
+                                >
+                                  <Copy className="w-3.5 h-3.5 text-zinc-500" />
+                                  Duplicar
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setRowMenu(null)
+                                    setDeleteTarget(proc)
+                                  }}
+                                  className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-red-50 text-red-700 text-left"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Excluir
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )
@@ -719,14 +759,17 @@ export default function NotionProcedureWorkspace({
         {/* Corpo do Documento */}
         {!activeProc ? (
           <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-zinc-500 text-[15px]">
-            Selecione um procedimento na barra lateral ou clique em <strong>+</strong> para criar um novo.
+            Selecione um procedimento ou crie um para começar.
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto overscroll-contain py-10 space-y-7 px-[max(1.25rem,calc((100%-700px)/2))]">
             {/* Título Principal Editável Inline (Igual à Imagem 1) */}
             <div className="flex items-center gap-2">
               <input
+                ref={titleRef}
                 type="text"
+                readOnly={readOnly}
+                aria-label="Nome do procedimento"
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value)
@@ -911,96 +954,63 @@ export default function NotionProcedureWorkspace({
               <div className="flex items-center justify-between">
                 <span className="text-sm font-medium text-black/[0.53]">Conteúdo</span>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSlashView('root')
-                      setSlashSearch('')
-                      setSlashPosition({ top: 40, left: 80 })
-                      setSlashCursorPos(content.length)
-                      setSlashOpen(!slashOpen)
-                    }}
-                    className="h-6 px-2 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-950 hover:bg-zinc-50 transition-colors duration-75 cursor-pointer"
-                  >
-                    + Comando / Referência (/)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingContent(!isEditingContent)}
-                    className="h-6 px-2 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-950 hover:bg-zinc-50 transition-colors duration-75 cursor-pointer"
-                  >
-                    {isEditingContent ? 'Visualizar Pílulas' : 'Editar Texto'}
-                  </button>
+                  {!readOnly && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSlashView('root')
+                          setSlashSearch('')
+                          setSlashPosition({ top: 40, left: 80 })
+                          setSlashCursorPos(null)
+                          setSlashOpen(!slashOpen)
+                        }}
+                        title="Insere no fim do texto. Para inserir em outro ponto, digite / na linha."
+                        className="h-7 px-2.5 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-950 hover:bg-zinc-50 inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Inserir referência
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingContent(!isEditingContent)}
+                        aria-pressed={isEditingContent}
+                        title="Mostra e edita o texto inteiro em Markdown"
+                        className={`h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 ${
+                          isEditingContent ? 'bg-zinc-900 text-white border-zinc-900' : 'border-black/10 bg-white text-zinc-950 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <Code2 className="w-3.5 h-3.5" />
+                        Markdown
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Visualização rica com Pílulas Inline clicáveis (idêntica à Imagem 1) ou Edição fluida */}
+              {/* Texto formatado, editado linha a linha no lugar; ou o Markdown inteiro */}
               {!isEditingContent ? (
-                <div
-                  onClick={() => {
-                    setIsEditingContent(true)
-                    setTimeout(() => textareaRef.current?.focus(), 20)
+                <ProcedureContent
+                  content={content}
+                  onChange={pushContentHistory}
+                  resolveRef={resolveRef}
+                  readOnly={readOnly}
+                  focusAt={focusAt}
+                  onSlash={(index, anchor) => {
+                    setSlashCursorPos(index)
+                    setSlashView('root')
+                    setSlashSearch('')
+                    setSlashPosition({ top: anchor.top + 62, left: anchor.left })
+                    setSlashOpen(true)
                   }}
-                  className="min-h-[340px] cursor-text space-y-2.5 text-[15px] leading-6 text-zinc-950"
-                >
-                  {content.split('\n').map((line, lIdx) => {
-                    const trimmed = line.trim()
-                    if (!trimmed) return <div key={lIdx} className="h-2" />
-
-                    if (trimmed.startsWith('# ')) {
-                      return (
-                        <h2 key={lIdx} className="text-xl font-semibold text-zinc-950 pt-3">
-                          {renderRichLineWithPills(trimmed.slice(2))}
-                        </h2>
-                      )
-                    }
-                    if (trimmed.startsWith('## ')) {
-                      return (
-                        <h3 key={lIdx} className="text-lg font-semibold text-zinc-950 pt-2">
-                          {renderRichLineWithPills(trimmed.slice(3))}
-                        </h3>
-                      )
-                    }
-                    if (trimmed.startsWith('### ')) {
-                      return (
-                        <h4 key={lIdx} className="text-base font-semibold text-zinc-950 pt-1.5">
-                          {renderRichLineWithPills(trimmed.slice(4))}
-                        </h4>
-                      )
-                    }
-                    if (trimmed.startsWith('* ') || trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
-                      return (
-                        <div key={lIdx} className="flex items-start gap-2.5 pl-5">
-                          <span className="text-zinc-950 font-bold">•</span>
-                          <div className="flex-1">{renderRichLineWithPills(trimmed.slice(2))}</div>
-                        </div>
-                      )
-                    }
-                    const numMatch = trimmed.match(/^(\d+\.)\s+(.*)$/)
-                    if (numMatch) {
-                      return (
-                        <div key={lIdx} className="flex items-start gap-2 pt-1 font-semibold text-zinc-950">
-                          <span>{numMatch[1]}</span>
-                          <div className="flex-1">{renderRichLineWithPills(numMatch[2])}</div>
-                        </div>
-                      )
-                    }
-
-                    return <div key={lIdx}>{renderRichLineWithPills(line)}</div>
-                  })}
-                </div>
+                />
               ) : (
                 <div className="relative">
                   <textarea
                     ref={textareaRef}
                     rows={16}
                     value={content}
-                    onBlur={() => {
-                      // Mantém aberto se o menu slash estiver ativo
-                      if (!slashOpen) {
-                        setIsEditingContent(false)
-                      }
-                    }}
+                    readOnly={readOnly}
                     onChange={(e) => {
                       const val = e.target.value
                       const caret = e.target.selectionStart
@@ -1347,6 +1357,31 @@ export default function NotionProcedureWorkspace({
       </div>
 
       {/* Modal Construtor de Structured Procedures */}
+      <Modal open={deleteTarget !== null} onClose={() => setDeleteTarget(null)}>
+        <div className="p-6 space-y-4">
+          <h3 className="text-base font-semibold text-zinc-900">Excluir “{deleteTarget?.name}”?</h3>
+          <p className="text-sm text-zinc-600">
+            O procedimento sai do rascunho do agente e deixa de valer na próxima publicação. As referências a ele em outros
+            procedimentos ficam quebradas.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              onClick={async () => {
+                const target = deleteTarget
+                setDeleteTarget(null)
+                if (target) await onDeleteProcedure(target)
+              }}
+            >
+              Excluir procedimento
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <ProcedureEditorModal
         open={structuredModalOpen}
         onClose={() => setStructuredModalOpen(false)}
