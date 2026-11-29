@@ -65,7 +65,8 @@ func mergeLangfuseInput(stored langfuse.Config, in langfuseSettingsInput) (langf
 		Host: strings.TrimSpace(in.Host), PublicKey: strings.TrimSpace(in.PublicKey), SecretKey: strings.TrimSpace(in.SecretKey),
 		SendContent: in.SendContent, IncludeTests: in.IncludeTests,
 	}
-	if cfg.SecretKey == "" {
+	// Campo vazio mantém a chave gravada; apagar host e chave pública apaga a secreta também.
+	if cfg.SecretKey == "" && (cfg.Host != "" || cfg.PublicKey != "") {
 		cfg.SecretKey = stored.SecretKey
 	}
 	if cfg.Host != "" {

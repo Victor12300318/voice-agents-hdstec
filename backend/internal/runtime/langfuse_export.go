@@ -48,6 +48,19 @@ func (rt *Runtime) exportLangfuseAsync(orgID, convID string) {
 // vez só, porque o Langfuse não atualiza um trace já enviado. includeTest força o envio de uma
 // conversa de teste mesmo com "enviar testes" desligado (pedido explícito pelo painel).
 func (rt *Runtime) ExportLangfuse(ctx context.Context, orgID, convID string, includeTest bool) error {
+	err := rt.exportLangfuse(ctx, orgID, convID, includeTest)
+	if err != nil && !errors.Is(err, ErrLangfuseDisabled) && !errors.Is(err, ErrLangfuseSkipped) {
+		// Qualquer falha fica visível no painel, não só no log.
+		saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = rt.Store.SetIntegrationStatus(saveCtx, orgID, LangfuseKind, LangfuseStatus{
+			At: time.Now().UTC().Format(time.RFC3339), ConversationID: ids.Encode(ids.Conversation, convID), Error: err.Error(),
+		})
+	}
+	return err
+}
+
+func (rt *Runtime) exportLangfuse(ctx context.Context, orgID, convID string, includeTest bool) error {
 	in, err := rt.Store.GetIntegration(ctx, orgID, LangfuseKind)
 	if err != nil {
 		return err
@@ -90,17 +103,14 @@ func (rt *Runtime) ExportLangfuse(ctx context.Context, orgID, convID string, inc
 	client := &langfuse.Client{HTTP: rt.HTTPClient, Cfg: cfg}
 	sendErr := client.Send(ctx, trace)
 
-	status := LangfuseStatus{OK: sendErr == nil, At: time.Now().UTC().Format(time.RFC3339), ConversationID: ids.Encode(ids.Conversation, convID)}
-	if sendErr != nil {
-		status.Error = sendErr.Error()
-	}
-	// O status e a marca usam um contexto próprio: se o envio consumiu o tempo todo, ainda gravam.
-	saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = rt.Store.SetIntegrationStatus(saveCtx, orgID, LangfuseKind, status)
 	if sendErr != nil {
 		return sendErr
 	}
+	status := LangfuseStatus{OK: true, At: time.Now().UTC().Format(time.RFC3339), ConversationID: ids.Encode(ids.Conversation, convID)}
+	// A marca e o status usam um contexto próprio: se o envio consumiu o tempo todo, ainda gravam.
+	saveCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = rt.Store.SetIntegrationStatus(saveCtx, orgID, LangfuseKind, status)
 	return rt.Store.MarkConversationExported(saveCtx, orgID, convID, LangfuseKind, map[string]any{
 		"exported_at": status.At, "trace_id": trace.ID,
 	})
