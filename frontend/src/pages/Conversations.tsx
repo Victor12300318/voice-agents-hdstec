@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Globe, Phone, Search } from 'lucide-react'
 import { api, type Conversation } from '../api'
 import ConversationDetailView from './ConversationDetail'
+import { toPrefixedId, toUuid } from '../lib/ids'
 
 type Scope = 'all' | 'production' | 'test'
 
@@ -58,7 +59,8 @@ interface ConversationHistoryProps {
 
 // Página do histórico: a conversa aberta fica na URL (/conversations/<id>).
 export default function Conversations() {
-  const { id } = useParams<{ id: string }>()
+  // Link antigo traz UUID; a lista vem com o ID novo (conv_…).
+  const id = toPrefixedId('conv', useParams<{ id: string }>().id)
   const navigate = useNavigate()
   return (
     <ConversationHistory
@@ -134,7 +136,8 @@ export function ConversationHistory({
       if (!term) return true
       const title: string = c.metadata?.analysis?.call_summary_title || ''
       const tags: string[] = c.metadata?.review?.tags || []
-      return [title, c.agent_name || '', c.from_number || '', c.id, c.model, ...tags].some((v) =>
+      // A busca aceita o ID novo (conv_…) e o UUID que webhooks e variáveis recebem.
+      return [title, c.agent_name || '', c.from_number || '', c.id, toUuid(c.id), c.model, ...tags].some((v) =>
         v.toLowerCase().includes(term),
       )
     })

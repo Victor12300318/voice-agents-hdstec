@@ -102,10 +102,11 @@ func TestIDBoundaryLegacyAndOpaque(t *testing.T) {
 	var seen struct{ path, query, body string }
 	h := boundaryServer(t, &seen)
 
-	// Sem o cabeçalho, com UUID puro: nada muda (comportamento atual).
+	// Com X-ID-Format: uuid e UUID puro, nada é reescrito (formato antigo, para scripts).
 	body := `{"content":"x"}`
 	req := httptest.NewRequest("PUT", "/api/agents/"+uAgent+"/procedures/"+uProc, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(idFormatHeader, "uuid")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 || seen.body != body || !strings.Contains(rec.Body.String(), `"id":"`+uProc+`"`) {
@@ -114,7 +115,6 @@ func TestIDBoundaryLegacyAndOpaque(t *testing.T) {
 
 	get := func(path string) string {
 		r := httptest.NewRequest("GET", path, nil)
-		r.Header.Set(idFormatHeader, "prefixed")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Body.String()

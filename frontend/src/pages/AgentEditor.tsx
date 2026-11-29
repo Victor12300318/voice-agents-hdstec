@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { toPrefixedId, toUuid } from '../lib/ids'
 import Sheet from '../components/Sheet'
 import Modal from '../components/Modal'
 import Button from '../components/Button'
@@ -344,7 +345,8 @@ type ActiveSection =
 const SECTION_KEYS: ActiveSection[] = ['geral', 'skills', 'tools', 'versoes', 'kb', 'configuracoes', 'analise', 'conversas', 'analytics']
 
 export default function AgentEditor() {
-  const { id } = useParams<{ id: string }>()
+  // Link antigo traz UUID; a API devolve o ID novo (agent_…, proc_…).
+  const id = toPrefixedId('agent', useParams<{ id: string }>().id)
   const navigate = useNavigate()
 
   // Dados do Agente
@@ -364,7 +366,7 @@ export default function AgentEditor() {
   const [publishNoteOpen, setPublishNoteOpen] = useState(false)
   const [publishNote, setPublishNote] = useState('')
   const [restoreOpen, setRestoreOpen] = useState(false)
-  const [activeProcedureId, setActiveProcedureId] = useState<string | null>(() => searchParams.get('proc'))
+  const [activeProcedureId, setActiveProcedureId] = useState<string | null>(() => toPrefixedId('proc', searchParams.get('proc')))
   const [viewingVersionId, setViewingVersionId] = useState<string | null>(null)
 
   // Navegação & Sidebar (Expandida igual à Imagem 2 ou Recolhida em Ícones igual à Imagem 1)
@@ -2454,10 +2456,10 @@ export default function AgentEditor() {
                     </span>
                     <pre className="font-mono text-[11px] leading-relaxed overflow-x-auto">{`{
   "caller_id": "+5511999998888",
-  "agent_id": "${id}",
+  "agent_id": "${toUuid(id)}",
   "called_number": "+551140041234",
   "call_sid": "CA1234567890abcdef",
-  "conversation_id": "conv_uuid"
+  "conversation_id": "uuid-da-conversa"
 }`}</pre>
                   </div>
 

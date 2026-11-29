@@ -13,7 +13,7 @@ import (
 
 // idsOutputDefault liga os IDs com prefixo (tool_…, agent_…) nas respostas. O cabeçalho
 // X-ID-Format: prefixed | uuid escolhe o formato de uma requisição específica.
-const idsOutputDefault = false
+const idsOutputDefault = true
 
 const idFormatHeader = "X-ID-Format"
 
@@ -173,15 +173,15 @@ var idKindOfKey = map[string]string{
 	"agent_id": ids.Agent, "agent": ids.Agent, "agents": ids.Agent,
 	"tool_id": ids.Tool, "tool": ids.Tool, "tools": ids.Tool, "tool_ids": ids.Tool, "referenced_tool_ids": ids.Tool,
 	"procedure_id": ids.Procedure, "procedure": ids.Procedure, "procedures": ids.Procedure, "referenced_procedure_ids": ids.Procedure,
-	"conversation_id": ids.Conversation, "conversation": ids.Conversation, "conversations": ids.Conversation,
+	"conversation_id": ids.Conversation, "conversation": ids.Conversation, "conversations": ids.Conversation, "recent_conversations": ids.Conversation,
 	"knowledge_base_id": ids.KnowledgeBase, "knowledge_base": ids.KnowledgeBase, "knowledge_bases": ids.KnowledgeBase,
 	"knowledge_base_ids": ids.KnowledgeBase, "referenced_kb_ids": ids.KnowledgeBase,
 	"documents": ids.Document, "document_id": ids.Document,
-	"executions": ids.Execution, "execution_id": ids.Execution,
+	"executions": ids.Execution, "execution_id": ids.Execution, "tool_executions": ids.Execution,
 	"phone_numbers": ids.PhoneNumber, "phone_number_id": ids.PhoneNumber,
 	"api_token":       ids.Token,
-	"organization_id": ids.Organization,
-	"user_id":         ids.User, "published_by": ids.User, "created_by": ids.User, "reviewed_by": ids.User,
+	"organization_id": ids.Organization, "organization": ids.Organization,
+	"user_id": ids.User, "published_by": ids.User, "created_by": ids.User, "reviewed_by": ids.User,
 	"mcp_server_id": ids.MCPServer,
 }
 
