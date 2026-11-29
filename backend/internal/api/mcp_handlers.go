@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"voiceagent/internal/ids"
 )
 
 // Servidor MCP do painel (POST /api/mcp, JSON-RPC sem estado).
@@ -453,11 +455,12 @@ func filterAt(v any, path []string, f mcpFilter) any {
 	if f.Field != "" && len(f.In) > 0 {
 		allowed := map[string]bool{}
 		for _, s := range f.In {
-			allowed[s] = true
+			// O filtro aceita o ID com prefixo ou o UUID, qualquer que seja o formato da resposta.
+			allowed[ids.Decode(s)] = true
 		}
 		kept := make([]any, 0, len(list))
 		for _, item := range list {
-			if m, ok := item.(map[string]any); ok && allowed[fmt.Sprint(m[f.Field])] {
+			if m, ok := item.(map[string]any); ok && allowed[ids.Decode(fmt.Sprint(m[f.Field]))] {
 				kept = append(kept, item)
 			}
 		}
