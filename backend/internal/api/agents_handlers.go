@@ -459,6 +459,64 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// versionHistory lista as versões com autor, tipo e o que cada uma mudou.
+func (s *Server) versionHistory(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.loadAgent(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.Store.ListVersionHistory(r.Context(), a.OrganizationID, a.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"versions": list})
+}
+
+// compareVersion devolve o snapshot de uma versão e o da versão de comparação: a anterior
+// (padrão), a que está ao vivo na Main (with=live) ou outra versão (with=<id>).
+func (s *Server) compareVersion(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.loadAgent(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	sel, err := s.Store.GetVersionByRef(ctx, a.OrganizationID, a.ID, r.PathValue("version_id"))
+	if err != nil {
+		s.notFoundOr(w, r, err)
+		return
+	}
+	var base store.AgentVersion
+	switch with := strings.TrimSpace(r.URL.Query().Get("with")); with {
+	case "", "previous":
+		base, err = s.Store.PreviousVersion(ctx, a.OrganizationID, a.ID, sel)
+	case "live":
+		mainBranch, mainErr := s.Store.GetBranch(ctx, a.OrganizationID, a.ID, "Main", "")
+		if mainErr == nil && mainBranch.HeadVersionID != nil {
+			base, err = s.Store.GetVersionByRef(ctx, a.OrganizationID, a.ID, *mainBranch.HeadVersionID)
+		} else {
+			base, err = s.Store.LatestVersion(ctx, a.OrganizationID, a.ID)
+		}
+	default:
+		base, err = s.Store.GetVersionByRef(ctx, a.OrganizationID, a.ID, with)
+	}
+	meta := func(v store.AgentVersion) map[string]any {
+		return map[string]any{
+			"id": v.ID, "version_id": v.VersionCode, "version": v.Version, "branch_id": v.BranchID,
+			"commit_message": v.CommitMessage, "created_at": v.CreatedAt,
+		}
+	}
+	out := map[string]any{"selected": meta(sel), "selected_snapshot": sel.Snapshot, "base": nil, "base_snapshot": nil}
+	if err == nil {
+		out["base"] = meta(base)
+		out["base_snapshot"] = base.Snapshot
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) enableVersioning(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.loadAgent(w, r)
 	if !ok {
@@ -572,6 +630,7 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	branchID := r.PathValue("branch_id")
 	var req struct {
+		Name        *string `json:"name"`
 		Description *string `json:"description"`
 		Archived    *bool   `json:"archived"`
 	}
@@ -579,11 +638,17 @@ func (s *Server) updateBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := auth.FromContext(r.Context())
-	b, err := s.Store.UpdateBranch(r.Context(), a.OrganizationID, a.ID, branchID, sess.UserID, req.Description, req.Archived)
+	b, err := s.Store.UpdateBranch(r.Context(), a.OrganizationID, a.ID, branchID, sess.UserID, req.Name, req.Description, req.Archived)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrCannotArchiveMain):
 			writeError(w, http.StatusBadRequest, "cannot_archive_main: a branch Main não pode ser arquivada")
+		case errors.Is(err, store.ErrCannotRenameMain):
+			writeError(w, http.StatusBadRequest, "a branch Main não pode ser renomeada")
+		case errors.Is(err, store.ErrInvalidBranchName):
+			writeError(w, http.StatusBadRequest, "Nome de branch inválido. Use apenas letras, números e () [] {} - / . (máx. 140 caracteres).")
+		case strings.Contains(err.Error(), "23505"):
+			writeError(w, http.StatusConflict, "já existe uma branch com este nome")
 		case errors.Is(err, store.ErrCannotArchiveTraffic):
 			writeError(w, http.StatusConflict, "cannot_archive_branch_with_traffic: remova todo o tráfego alocado antes de arquivar esta branch")
 		default:

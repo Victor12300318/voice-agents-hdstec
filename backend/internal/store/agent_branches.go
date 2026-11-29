@@ -26,6 +26,7 @@ var (
 	ErrBranchAlreadyMerged   = errors.New("branch_already_merged")
 	ErrInvalidTrafficSplit   = errors.New("deployments_must_sum_to_100")
 	ErrInvalidBranchName     = errors.New("invalid_branch_name")
+	ErrCannotRenameMain      = errors.New("cannot_rename_main")
 )
 
 var branchNameRe = regexp.MustCompile(`^[a-zA-Z0-9_()\[\]{}\-/. ]+$`)
@@ -66,6 +67,10 @@ type AgentBranch struct {
 	AheadOfMain         bool             `json:"ahead_of_main"`
 	BehindMain          bool             `json:"behind_main"`
 	VersionsCount       int              `json:"versions_count"`
+	CreatedBy           string           `json:"created_by"`
+	Conversations7d     int              `json:"conversations_7d"`
+	AheadCount          int              `json:"ahead_count"`
+	BehindCount         int              `json:"behind_count"`
 	Versions            []VersionSummary `json:"versions,omitempty"`
 	CreatedAt           time.Time        `json:"created_at"`
 	UpdatedAt           time.Time        `json:"updated_at"`
@@ -405,6 +410,7 @@ func (s *Store) ListBranches(ctx context.Context, orgID, agentID, userID string,
 			}
 		}
 	}
+	s.branchStats(ctx, orgID, agentID, out)
 	return out, nil
 }
 
@@ -532,7 +538,8 @@ func (s *Store) CreateBranch(ctx context.Context, orgID, agentID, userID, parent
 }
 
 // UpdateBranch atualiza descrição e/ou estado arquivado de uma branch.
-func (s *Store) UpdateBranch(ctx context.Context, orgID, agentID, branchID, userID string, description *string, archived *bool) (AgentBranch, error) {
+// UpdateBranch altera nome, descrição ou arquivamento da branch. A Main não pode ser renomeada.
+func (s *Store) UpdateBranch(ctx context.Context, orgID, agentID, branchID, userID string, name, description *string, archived *bool) (AgentBranch, error) {
 	b, err := s.GetBranch(ctx, orgID, agentID, branchID, userID)
 	if err != nil {
 		return b, err
@@ -553,10 +560,20 @@ func (s *Store) UpdateBranch(ctx context.Context, orgID, agentID, branchID, user
 	if archived != nil {
 		newArch = *archived
 	}
+	newName := b.Name
+	if name != nil && strings.TrimSpace(*name) != b.Name {
+		if b.IsMain {
+			return b, ErrCannotRenameMain
+		}
+		if err := ValidateBranchName(*name); err != nil {
+			return b, err
+		}
+		newName = strings.TrimSpace(*name)
+	}
 	_, err = s.Pool.Exec(ctx, `
-		UPDATE agent_branches SET description=$1, archived=$2, updated_at=now()
-		WHERE organization_id=$3 AND agent_id=$4 AND id=$5`,
-		newDesc, newArch, orgID, agentID, b.ID)
+		UPDATE agent_branches SET name=$1, description=$2, archived=$3, updated_at=now()
+		WHERE organization_id=$4 AND agent_id=$5 AND id=$6`,
+		newName, newDesc, newArch, orgID, agentID, b.ID)
 	if err != nil {
 		return b, err
 	}
