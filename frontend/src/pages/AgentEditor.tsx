@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useParams, useNavigate } from 'react-router-dom'
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import Sheet from '../components/Sheet'
 import Modal from '../components/Modal'
 import Button from '../components/Button'
@@ -10,6 +10,7 @@ import { RichPromptCard, SYSTEM_VARIABLES_CATALOG } from '../components/Variable
 import ElevenToolsPanel from '../components/ElevenToolsPanel'
 import ElevenToolDrawer, { type ToolCategory } from '../components/ElevenToolDrawer'
 import AgentVersioningPanel from '../components/AgentVersioningPanel'
+import BranchPicker from '../components/BranchPicker'
 import PostCallPanel from '../components/PostCallPanel'
 import BrandLogo from '../components/BrandLogo'
 import ConversationFlowPanel from '../components/ConversationFlowPanel'
@@ -340,6 +341,8 @@ type ActiveSection =
   | 'conversas'
   | 'analytics'
 
+const SECTION_KEYS: ActiveSection[] = ['geral', 'skills', 'tools', 'versoes', 'kb', 'configuracoes', 'analise', 'conversas', 'analytics']
+
 export default function AgentEditor() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -354,12 +357,32 @@ export default function AgentEditor() {
   const [agentConversations, setAgentConversations] = useState<Conversation[]>([])
   const [openConversationId, setOpenConversationId] = useState<string | null>(null)
   const [versionsList, setVersionsList] = useState<AgentVersionSummary[]>([])
-  const [activeBranchId, setActiveBranchId] = useState<string>('Main')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [activeBranchId, setActiveBranchId] = useState<string>(() => searchParams.get('branch') || 'Main')
+  const [versioningIntent, setVersioningIntent] = useState<{ kind: 'create' | 'traffic'; n: number } | undefined>()
+  const [publishMenuOpen, setPublishMenuOpen] = useState(false)
+  const [publishNoteOpen, setPublishNoteOpen] = useState(false)
+  const [publishNote, setPublishNote] = useState('')
   const [viewingVersionId, setViewingVersionId] = useState<string | null>(null)
 
   // Navegação & Sidebar (Expandida igual à Imagem 2 ou Recolhida em Ícones igual à Imagem 1)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [currentTab, setCurrentTab] = useState<ActiveSection>('geral')
+  const [currentTab, setCurrentTab] = useState<ActiveSection>(() => {
+    const t = searchParams.get('tab') as ActiveSection | null
+    return t && SECTION_KEYS.includes(t) ? t : 'geral'
+  })
+
+  // A aba e a branch ficam na URL, para o link abrir no mesmo lugar.
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams)
+    if (currentTab === 'geral') next.delete('tab')
+    else next.set('tab', currentTab)
+    const isMain = detail?.branches?.find((b) => b.id === activeBranchId)?.is_main
+    if (!activeBranchId || activeBranchId === 'Main' || isMain) next.delete('branch')
+    else next.set('branch', activeBranchId)
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTab, activeBranchId, detail?.branches])
   const [tags, setTags] = useState<string[]>([])
   const [addingTag, setAddingTag] = useState(false)
   const [newTagText, setNewTagText] = useState('')
@@ -608,6 +631,12 @@ export default function AgentEditor() {
     } finally {
       setPublishing(false)
     }
+  }
+
+  const switchBranch = async (branchId: string) => {
+    setActiveBranchId(branchId)
+    setViewingVersionId(null)
+    await loadData(branchId, null)
   }
 
   const handlePublish = async () => {
@@ -1053,10 +1082,10 @@ export default function AgentEditor() {
               </div>
             </div>
           ) : (
-            <div className="bg-white border border-zinc-200/90 rounded-2xl shadow-2xs overflow-hidden text-xs">
+            <div className="bg-white border border-zinc-200/90 rounded-2xl shadow-2xs text-xs">
               <Link
                 to="/agents"
-                className="px-3 py-2 text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-1 border-b border-zinc-100 bg-zinc-50/50 transition-colors"
+                className="px-3 py-2 text-[11px] text-zinc-500 hover:text-zinc-900 flex items-center gap-1 border-b border-zinc-100 bg-zinc-50/50 rounded-t-2xl transition-colors"
               >
                 <ChevronLeft className="w-3 h-3" />
                 <span className="truncate">Voltar para o espaço de trabalho</span>
@@ -1067,13 +1096,29 @@ export default function AgentEditor() {
                 <span className="font-semibold text-zinc-900 truncate">{form.name}</span>
               </div>
 
-              <div className="px-3 py-2 flex items-center justify-between text-zinc-700 hover:bg-zinc-50 cursor-pointer">
-                <span className="flex items-center gap-2 font-medium">
-                  <span className="w-3 h-3 rounded-full border-2 border-emerald-600 inline-block" />
-                  Main
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
-              </div>
+              {detail?.versioning_enabled && detail.branches && detail.branches.length > 0 ? (
+                <BranchPicker
+                  branches={detail.branches}
+                  activeBranchId={activeBranchId}
+                  onSelect={switchBranch}
+                  onCreate={() => {
+                    setCurrentTab('versoes')
+                    setVersioningIntent({ kind: 'create', n: Date.now() })
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCurrentTab('versoes')}
+                  className="w-full px-3 py-2 flex items-center justify-between rounded-b-2xl text-zinc-700 hover:bg-zinc-50"
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <span className="w-3 h-3 rounded-full border-2 border-emerald-600 inline-block" />
+                    Main
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                </button>
+              )}
             </div>
           )}
 
@@ -1210,28 +1255,11 @@ export default function AgentEditor() {
 
             <span className="text-xs font-semibold text-zinc-900">{form.name}</span>
 
-            {detail?.versioning_enabled && detail.branches && detail.branches.length > 0 && (
-              <div className="inline-flex items-center gap-1.5 ml-1">
-                <select
-                  value={activeBranchId}
-                  onChange={async (e) => {
-                    const nextBranch = e.target.value
-                    setActiveBranchId(nextBranch)
-                    setViewingVersionId(null)
-                    await loadData(nextBranch, null)
-                  }}
-                  title="Selecionar branch ativa do agente"
-                  className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-zinc-200/70 border border-zinc-200/90 text-[11px] font-semibold text-zinc-800 cursor-pointer"
-                >
-                  {detail.branches
-                    .filter((b) => !b.archived || b.id === activeBranchId)
-                    .map((b) => (
-                      <option key={b.id} value={b.id}>
-                        Branch: {b.name} ({b.traffic_percentage}%)
-                      </option>
-                    ))}
-                </select>
-              </div>
+            {detail?.versioning_enabled && detail.current_branch && !detail.current_branch.is_main && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-[11px] font-medium">
+                <GitBranch className="w-3 h-3" />
+                {detail.current_branch.name}
+              </span>
             )}
 
             <button
@@ -1296,12 +1324,79 @@ export default function AgentEditor() {
                 type="button"
                 onClick={handlePublish}
                 disabled={publishing || saving}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors"
+                className="inline-flex items-center px-3.5 py-1.5 rounded-l-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors"
               >
-                <span>{publishing ? 'Publicando…' : 'Publicar'}</span>
-                <span className="h-3.5 w-px bg-zinc-700" />
+                {publishing ? 'Publicando…' : 'Publicar'}
+              </button>
+              <button
+                type="button"
+                aria-label="Opções de publicação"
+                aria-haspopup="menu"
+                aria-expanded={publishMenuOpen}
+                onClick={() => setPublishMenuOpen(!publishMenuOpen)}
+                className="inline-flex items-center px-2 py-1.5 rounded-r-xl border-l border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-white shadow-xs transition-colors self-stretch"
+              >
                 <ChevronDown className="w-3.5 h-3.5 text-zinc-300" />
               </button>
+              {publishMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setPublishMenuOpen(false)} />
+                  <div role="menu" className="absolute right-0 top-full mt-2 z-40 w-72 py-1.5 bg-white border border-zinc-200 rounded-xl shadow-lg text-sm text-zinc-800">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={publishing || saving}
+                      onClick={() => {
+                        setPublishMenuOpen(false)
+                        setPublishNote('')
+                        setPublishNoteOpen(true)
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-zinc-100 disabled:opacity-40"
+                    >
+                      Publicar com descrição…
+                    </button>
+                    {detail?.versioning_enabled && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setPublishMenuOpen(false)
+                            setCurrentTab('versoes')
+                            setVersioningIntent({ kind: 'traffic', n: Date.now() })
+                          }}
+                          className="w-full px-3 py-2 text-left hover:bg-zinc-100"
+                        >
+                          Implantar tráfego
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setPublishMenuOpen(false)
+                            setCurrentTab('versoes')
+                          }}
+                          className="w-full px-3 py-2 text-left hover:bg-zinc-100"
+                        >
+                          Ver todas as branches
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPublishMenuOpen(false)
+                        navigator.clipboard.writeText(window.location.href)
+                        setMessage({ type: 'success', text: 'Link desta branch copiado.' })
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-zinc-100"
+                    >
+                      Copiar link desta branch
+                    </button>
+                  </div>
+                </>
+              )}
               {hasUnsavedDraft && (
                 <span
                   className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white"
@@ -1311,6 +1406,37 @@ export default function AgentEditor() {
             </div>
           </div>
         </header>
+
+        <Modal open={publishNoteOpen} onClose={() => setPublishNoteOpen(false)}>
+          <form
+            className="p-6 space-y-4"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setPublishNoteOpen(false)
+              await handlePublishToBranch(activeBranchId, publishNote.trim() || 'Nova versão publicada')
+            }}
+          >
+            <h3 className="text-base font-semibold text-zinc-900">Publicar nova versão</h3>
+            <p className="text-sm text-zinc-600">
+              A descrição aparece no histórico de versões. Sem ela, o histórico mostra o que foi alterado.
+            </p>
+            <input
+              autoFocus
+              maxLength={140}
+              value={publishNote}
+              onChange={(e) => setPublishNote(e.target.value)}
+              placeholder="Ex.: Ajustar a frase de despedida"
+              aria-label="Descrição da versão"
+              className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setPublishNoteOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit">Publicar</Button>
+            </div>
+          </form>
+        </Modal>
 
         {/* Banner de feedback rápido se houver mensagem */}
         {message && (
@@ -2003,6 +2129,7 @@ export default function AgentEditor() {
               activeBranchId={activeBranchId}
               viewingVersionId={viewingVersionId}
               publishing={publishing}
+              intent={versioningIntent}
               onSelectBranch={async (bId) => {
                 setActiveBranchId(bId)
                 setViewingVersionId(null)

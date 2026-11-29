@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   GitBranch,
   GitFork,
@@ -7,14 +7,19 @@ import {
   RefreshCw,
   Archive,
   ArchiveRestore,
-  Sliders,
+  ArrowDown,
+  ArrowUp,
   Plus,
   Check,
   Copy,
   AlertTriangle,
   History,
+  MoreHorizontal,
+  Pencil,
+  Search,
   Trash2,
   Eye,
+  X,
 } from 'lucide-react'
 import {
   api,
@@ -26,7 +31,14 @@ import {
 } from '../api'
 import Button from './Button'
 import Modal from './Modal'
-import { springStudio, springTabPill } from './motion'
+import {
+  VersionCompareModal,
+  VersionGraph,
+  VersionHistoryDrawer,
+  shortDate,
+  useVersionHistory,
+  type HistoryEntry,
+} from './VersionHistory'
 
 interface AgentVersioningPanelProps {
   agent: AgentDetail
@@ -38,6 +50,8 @@ interface AgentVersioningPanelProps {
   onSelectVersion: (versionId: string | null) => void
   onPublishToBranch: (branchId: string, commitMessage: string) => Promise<void>
   onRefresh: () => Promise<void>
+  /** Pedido vindo de fora do painel (seletor de branch, menu Publicar): abrir um diálogo. */
+  intent?: { kind: 'create' | 'traffic'; n: number }
 }
 
 export default function AgentVersioningPanel({
@@ -50,13 +64,22 @@ export default function AgentVersioningPanel({
   onSelectVersion,
   onPublishToBranch,
   onRefresh,
+  intent,
 }: AgentVersioningPanelProps) {
-  const [subTab, setSubTab] = useState<'branches' | 'versions' | 'traffic'>('branches')
-  const [showArchived, setShowArchived] = useState(false)
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'active' | 'archived' | 'all'>('active')
+  const [menu, setMenu] = useState<{ id: string; top: number; right: number } | null>(null)
+  const [historyBranch, setHistoryBranch] = useState<AgentBranch | null>(null)
+  const [graphOpen, setGraphOpen] = useState(false)
+  const [compareEntry, setCompareEntry] = useState<HistoryEntry | null>(null)
+  const [trafficOpen, setTrafficOpen] = useState(false)
+  const [textEdit, setTextEdit] = useState<{ branch: AgentBranch; field: 'name' | 'description'; value: string } | null>(null)
+  const [savingText, setSavingText] = useState(false)
+  const history = useVersionHistory(agent.id, `${versions.length}:${versions[0]?.id || ''}`)
   const [enabling, setEnabling] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [feedbackMsg, setFeedbackMsg] = useState('')
-  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [, setCopiedId] = useState<string | null>(null)
 
   // Modal Nova Branch
   const [createBranchOpen, setCreateBranchOpen] = useState(false)
@@ -105,6 +128,16 @@ export default function AgentVersioningPanel({
     }
     setTrafficDraft(next)
   }
+
+  useEffect(() => {
+    if (!intent || !agent.versioning_enabled) return
+    if (intent.kind === 'create') openCreateBranchModal()
+    else {
+      syncTrafficFromBranches(agent.branches || [])
+      setTrafficOpen(true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent?.n])
 
   const copyCode = (code: string) => {
     navigator.clipboard.writeText(code)
@@ -292,7 +325,7 @@ export default function AgentVersioningPanel({
       )
       setRebaseModalBranch(null)
       setFeedbackMsg(
-        `Rebase concluído! As últimas alterações da Main foram incorporadas em "${rebaseModalBranch.name}" preservando as edições da branch.`,
+        `As alterações da Main foram trazidas para "${rebaseModalBranch.name}", mantendo as edições da branch.`,
       )
       await onRefresh()
     } catch (e: any) {
@@ -375,7 +408,7 @@ export default function AgentVersioningPanel({
 
             <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-200/80 space-y-1">
               <div className="font-semibold text-zinc-900 flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5 text-zinc-700" />
+                <GitFork className="w-3.5 h-3.5 text-zinc-700" />
                 Divisão de tráfego (100%)
               </div>
               <p className="text-zinc-500 text-[11px] leading-relaxed">
@@ -421,612 +454,501 @@ export default function AgentVersioningPanel({
     agent.current_branch ||
     branches[0]
 
-  const displayedBranches = branches.filter((b) => (showArchived ? true : !b.archived))
+  const mainBranch = branches.find((b) => b.is_main)
+  const query = search.trim().toLowerCase()
+  const displayedBranches = branches.filter(
+    (b) =>
+      (statusFilter === 'all' || (statusFilter === 'archived' ? b.archived : !b.archived)) &&
+      (!query || b.name.toLowerCase().includes(query) || b.description.toLowerCase().includes(query)),
+  )
+  const isMerged = (b: AgentBranch) => Boolean(b.merged_version_id) && b.ahead_count === 0 && !b.is_main
+
+  const openTraffic = () => {
+    syncTrafficFromBranches(branches)
+    setTrafficOpen(true)
+  }
+
+  const saveBranchText = async () => {
+    if (!textEdit) return
+    setSavingText(true)
+    setErrorMsg('')
+    try {
+      await api(`/api/agents/${agent.id}/branches/${encodeURIComponent(textEdit.branch.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(textEdit.field === 'name' ? { name: textEdit.value.trim() } : { description: textEdit.value.trim() }),
+      })
+      setTextEdit(null)
+      await onRefresh()
+    } catch (e: any) {
+      setErrorMsg(e.message || 'Não foi possível salvar a branch')
+      setTextEdit(null)
+    } finally {
+      setSavingText(false)
+    }
+  }
+
+  const menuBranch = menu ? branches.find((b) => b.id === menu.id) : undefined
+  const menuItem = 'w-full flex items-center gap-2.5 px-3 py-2 text-sm text-zinc-800 hover:bg-zinc-100 text-left disabled:opacity-40 disabled:pointer-events-none'
+  const runMenu = (fn: () => void) => () => {
+    setMenu(null)
+    fn()
+  }
 
   return (
-    <div className="max-w-5xl mx-auto px-6 sm:px-10 py-8 space-y-6">
-      {/* Cabeçalho com Branch Ativa e Ações Rápidas */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-xl font-bold text-zinc-950">Controle de versão</h2>
-            {currentBranch && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-zinc-900 text-white">
-                <GitBranch className="w-3 h-3" />
-                {currentBranch.name}
-                <span className="opacity-70 font-mono text-[10px]">({currentBranch.id})</span>
-              </span>
-            )}
-            {viewingVersionId && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300">
-                <Eye className="w-3 h-3" />
-                Visualizando snapshot {viewingVersionId}
-                <button
-                  type="button"
-                  onClick={() => onSelectVersion(null)}
-                  className="underline ml-1 hover:text-amber-950 cursor-pointer"
-                >
-                  Voltar ao topo da branch
-                </button>
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-zinc-500 mt-1">
-            Gerencie branches isoladas (<code className="font-mono">agtbrch_xxxx</code>), versões
-            imutáveis (<code className="font-mono">agtvrsn_xxxx</code>), rascunhos por usuário e
-            implantação percentual de tráfego.
-          </p>
-        </div>
-
+    <div className="max-w-6xl mx-auto px-6 sm:px-10 py-8 space-y-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <h2 className="text-2xl font-semibold tracking-tight text-zinc-950">Controle de versão</h2>
         <div className="flex items-center gap-2 flex-wrap">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => openCreateBranchModal(currentBranch?.head_version_id)}
-          >
-            <Plus className="w-3.5 h-3.5 mr-1" />
-            Nova branch
+          <Button variant="secondary" onClick={() => setGraphOpen(true)}>
+            <History className="w-4 h-4" />
+            Histórico de versões
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              syncTrafficFromBranches(branches)
-              setSubTab('traffic')
-            }}
-          >
-            <Sliders className="w-3.5 h-3.5 mr-1" />
-            Distribuir tráfego
+          <Button variant="secondary" onClick={openTraffic}>
+            <GitFork className="w-4 h-4" />
+            Divisão do tráfego
           </Button>
-          <Button
-            size="sm"
-            disabled={publishing || currentBranch?.archived}
-            onClick={() => {
-              setCommitMessage('')
-              setCommitModalOpen(true)
-            }}
-          >
-            {publishing
-              ? 'Publicando…'
-              : `Comitar versão em ${currentBranch?.name || 'Main'}`}
+          <Button onClick={() => openCreateBranchModal()}>
+            <Plus className="w-4 h-4" />
+            Criar branch
           </Button>
         </div>
       </div>
 
       {errorMsg && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
-          <span>{errorMsg}</span>
-          <button
-            type="button"
-            onClick={() => setErrorMsg('')}
-            className="text-red-500 hover:text-red-800 font-semibold"
-          >
-            Fechar
+        <div className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span className="flex-1">{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg('')} aria-label="Fechar aviso" className="text-red-700 hover:text-red-900">
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
-
       {feedbackMsg && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between">
-          <span>{feedbackMsg}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackMsg('')}
-            className="text-emerald-600 hover:text-emerald-900 font-semibold"
-          >
-            OK
+        <div className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 flex items-center gap-2">
+          <Check className="w-4 h-4 flex-shrink-0" />
+          <span className="flex-1">{feedbackMsg}</span>
+          <button type="button" onClick={() => setFeedbackMsg('')} aria-label="Fechar aviso" className="text-emerald-700 hover:text-emerald-900">
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Aviso de Per-agent settings read-only em branches secundárias */}
+      {viewingVersionId && (
+        <div className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-900 flex items-center gap-3">
+          <Eye className="w-4 h-4 flex-shrink-0" />
+          <span className="flex-1">
+            O editor está mostrando a versão <span className="font-mono text-xs">{viewingVersionId}</span>, somente para leitura.
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => onSelectVersion(null)}>
+            Voltar ao rascunho
+          </Button>
+        </div>
+      )}
+
       {currentBranch && !currentBranch.is_main && (
-        <div className="p-3 rounded-xl bg-zinc-100 border border-zinc-200/90 text-xs text-zinc-700 flex items-center justify-between gap-3">
-          <div>
-            <strong className="font-semibold text-zinc-900">
-              Branch secundária ({currentBranch.name}):
-            </strong>{' '}
-            Configurações globais por agente (como nome do agente e status ativo) pertencem à branch{' '}
-            <strong className="font-semibold">Main</strong> e ficam em modo somente-leitura aqui.
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const mainB = branches.find((b) => b.is_main)
-              if (mainB) onSelectBranch(mainB.id)
-            }}
-            className="px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-zinc-800 hover:bg-zinc-50 font-semibold whitespace-nowrap cursor-pointer"
-          >
-            Ir para Main
-          </button>
+        <div className="px-4 py-3 rounded-xl bg-zinc-100 border border-zinc-200 text-sm text-zinc-700 flex items-center gap-3">
+          <GitBranch className="w-4 h-4 flex-shrink-0" />
+          <span className="flex-1">
+            Você está editando a branch <strong className="font-semibold text-zinc-900">{currentBranch.name}</strong>. O nome do agente e a
+            situação ativo/inativo pertencem à Main.
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => mainBranch && onSelectBranch(mainBranch.id)}>
+            Ir para a Main
+          </Button>
         </div>
       )}
 
-      {/* Sub-abas com pílula deslizante layoutId */}
-      <div className="flex items-center justify-between border-b border-zinc-200 pb-2.5">
-        <div className="inline-flex p-0.5 bg-zinc-100 rounded-xl border border-zinc-200/80">
-          {(
-            [
-              { id: 'branches', label: `Branches (${activeBranches.length})` },
-              { id: 'versions', label: `Versões (${versions.length})` },
-              { id: 'traffic', label: 'Implantação de Tráfego (100%)' },
-            ] as const
-          ).map((t) => {
-            const active = subTab === t.id
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  if (t.id === 'traffic') syncTrafficFromBranches(branches)
-                  setSubTab(t.id)
-                }}
-                className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  active ? 'text-zinc-950' : 'text-zinc-500 hover:text-zinc-800'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="versioning-subtab-pill"
-                    transition={springTabPill}
-                    className="absolute inset-0 rounded-lg bg-white shadow-2xs"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="relative z-10">{t.label}</span>
-              </button>
-            )
-          })}
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar branches…"
+            aria-label="Buscar branches"
+            className="w-full pl-10 pr-3 py-2.5 bg-white border border-zinc-200 rounded-xl text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+          />
         </div>
-
-        {subTab === 'branches' && (
-          <label className="inline-flex items-center gap-2 text-xs text-zinc-600 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showArchived}
-              onChange={(e) => setShowArchived(e.target.checked)}
-              className="rounded border-zinc-300 text-zinc-900"
-            />
-            Mostrar branches arquivadas
-          </label>
-        )}
+        <label className="flex items-center gap-2 pl-3 pr-1 py-1 border border-zinc-200 rounded-xl text-sm text-zinc-600 bg-white">
+          Situação
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            className="py-1.5 pl-1 pr-6 bg-transparent text-zinc-900 font-medium focus:outline-none cursor-pointer"
+          >
+            <option value="active">Ativas</option>
+            <option value="archived">Arquivadas</option>
+            <option value="all">Todas</option>
+          </select>
+        </label>
       </div>
 
-      {/* ABA 1: BRANCHES */}
-      <AnimatePresence mode="wait">
-        {subTab === 'branches' && (
-          <motion.div
-            key="subtab-branches"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={springStudio}
-            className="bg-white border border-zinc-200 rounded-2xl divide-y divide-zinc-100 text-xs shadow-2xs"
-          >
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] text-left text-sm">
+          <thead>
+            <tr className="text-zinc-500 border-b border-zinc-200">
+              <th className="font-medium py-3 pl-3 pr-4">Nome</th>
+              <th className="font-medium py-3 pr-4">Divisão de tráfego</th>
+              <th className="font-medium py-3 pr-4">Conversas (7d)</th>
+              <th className="font-medium py-3 pr-4">
+                <span title="Versões que a branch está atrás (↓) e à frente (↑) da Main" className="underline decoration-dotted underline-offset-4 cursor-help">
+                  Status
+                </span>
+              </th>
+              <th className="font-medium py-3 pr-4">Criado por</th>
+              <th className="font-medium py-3 pr-4">Atualizado</th>
+              <th className="py-3 pr-2 w-20" />
+            </tr>
+          </thead>
+          <tbody>
             {displayedBranches.map((b) => {
-              const isSelected = currentBranch?.id === b.id
+              const isActive = currentBranch?.id === b.id
               return (
-                <div
-                  key={b.id}
-                  className={`p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
-                    isSelected ? 'bg-zinc-50/90' : 'hover:bg-zinc-50/40'
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <GitBranch
-                        className={`w-4 h-4 ${
-                          b.is_main ? 'text-zinc-950' : 'text-zinc-500'
-                        }`}
-                      />
-                      <span className="font-bold text-sm text-zinc-950">{b.name}</span>
-
+                <tr key={b.id} className={`group border-b border-zinc-100 ${isActive ? 'bg-zinc-50' : 'hover:bg-zinc-50/70'} ${b.archived ? 'text-zinc-400' : ''}`}>
+                  <td className="py-3.5 pl-3 pr-4">
+                    <div className="flex items-center gap-2 min-w-0">
                       <button
                         type="button"
-                        onClick={() => copyCode(b.id)}
-                        title="Copiar ID da branch"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 hover:bg-zinc-200/70 text-zinc-600 font-mono text-[11px] cursor-pointer"
+                        onClick={() => onSelectBranch(b.id)}
+                        title={isActive ? 'Branch aberta no editor' : 'Abrir esta branch no editor'}
+                        className={`font-medium truncate max-w-[240px] hover:underline underline-offset-4 ${b.archived ? 'text-zinc-500' : 'text-zinc-900'}`}
                       >
-                        <span>{b.id}</span>
-                        {copiedId === b.id ? (
-                          <Check className="w-3 h-3 text-emerald-600" />
-                        ) : (
-                          <Copy className="w-3 h-3 text-zinc-400" />
-                        )}
+                        {b.name}
                       </button>
-
-                      {b.is_main && (
-                        <span className="px-2 py-0.5 rounded-full bg-zinc-900 text-white font-semibold text-[10px]">
-                          Main (Produção)
-                        </span>
+                      {isActive && <Check className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0" aria-label="Aberta no editor" />}
+                      {b.archived && <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-600 text-xs font-medium">Arquivada</span>}
+                      {!b.archived && !b.is_main && b.behind_count > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-medium">Desatualizada</span>
                       )}
-
-                      {b.traffic_percentage > 0 && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-[11px]">
-                          {b.traffic_percentage}% do tráfego
-                        </span>
-                      )}
-
-                      {b.archived && (
-                        <span className="px-2 py-0.5 rounded-full bg-zinc-200 text-zinc-700 font-medium text-[10px]">
-                          Arquivada
-                        </span>
-                      )}
-
-                      {b.has_draft && (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium text-[10px]">
-                          Rascunho não publicado
-                        </span>
-                      )}
-
-                      {!b.is_main && b.behind_main && !b.archived && (
-                        <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 font-medium text-[10px]">
-                          Atrás da Main (Rebase disponível)
-                        </span>
-                      )}
+                      {!b.archived && isMerged(b) && <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 text-xs font-medium">Mesclada</span>}
+                      {b.has_draft && <span className="px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 text-xs font-medium">Rascunho</span>}
                     </div>
-
-                    {b.description && <p className="text-zinc-500 text-xs">{b.description}</p>}
-
-                    <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono">
-                      <span>
-                        Topo:{' '}
-                        <strong className="text-zinc-700">
-                          {b.head_version_id || '—'} (v{b.head_version_number || 1})
-                        </strong>
+                    {b.description && <p className="text-xs text-zinc-500 truncate max-w-[360px] mt-0.5">{b.description}</p>}
+                  </td>
+                  <td className="py-3.5 pr-4 tabular-nums">
+                    <span className={b.archived ? '' : 'text-zinc-900'}>{b.traffic_percentage}%</span>
+                    {b.traffic_percentage > 0 && (
+                      <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-medium">Ao vivo</span>
+                    )}
+                  </td>
+                  <td className="py-3.5 pr-4 tabular-nums">{(b.conversations_7d ?? 0).toLocaleString('pt-BR')}</td>
+                  <td className="py-3.5 pr-4 tabular-nums text-zinc-500">
+                    {b.is_main ? (
+                      '–'
+                    ) : (
+                      <span className="inline-flex items-center gap-2.5">
+                        <span title={`${b.behind_count} ${b.behind_count === 1 ? 'versão' : 'versões'} atrás da Main`} className="inline-flex items-center gap-0.5">
+                          {b.behind_count}
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </span>
+                        <span title={`${b.ahead_count} ${b.ahead_count === 1 ? 'versão' : 'versões'} à frente da Main`} className="inline-flex items-center gap-0.5">
+                          {b.ahead_count}
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </span>
                       </span>
-                      {b.parent_version_id && (
-                        <span>Origem: {b.parent_version_id}</span>
-                      )}
-                      <span>{b.versions_count} versão(ões)</span>
+                    )}
+                  </td>
+                  <td className="py-3.5 pr-4 truncate max-w-[220px]">{b.created_by || '–'}</td>
+                  <td className="py-3.5 pr-4 whitespace-nowrap">{shortDate(b.updated_at)}</td>
+                  <td className="py-3.5 pr-2">
+                    <div className="flex items-center justify-end gap-0.5">
+                      <button
+                        type="button"
+                        title="Histórico da branch"
+                        aria-label={`Histórico da branch ${b.name}`}
+                        onClick={() => setHistoryBranch(b)}
+                        className="p-2 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 rounded-lg"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Opções"
+                        aria-label={`Opções da branch ${b.name}`}
+                        aria-haspopup="menu"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect()
+                          setMenu({ id: b.id, top: r.bottom + 6, right: window.innerWidth - r.right })
+                        }}
+                        className="p-2 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 rounded-lg"
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
                     </div>
+                  </td>
+                </tr>
+              )
+            })}
+            {displayedBranches.length === 0 && (
+              <tr>
+                <td colSpan={7} className="py-12 text-center text-sm text-zinc-500">
+                  {query ? 'Nenhuma branch com esse nome.' : statusFilter === 'archived' ? 'Nenhuma branch arquivada.' : 'Nenhuma branch.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {menu &&
+        menuBranch &&
+        createPortal(
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setMenu(null)} />
+            <div
+              role="menu"
+              style={{ top: Math.min(menu.top, window.innerHeight - 380), right: menu.right }}
+              className="fixed z-50 w-72 py-1.5 bg-white border border-zinc-200 rounded-xl shadow-lg"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItem}
+                onClick={runMenu(() => {
+                  copyCode(menuBranch.id)
+                  setFeedbackMsg(`ID da branch copiado: ${menuBranch.id}`)
+                })}
+              >
+                <Copy className="w-4 h-4 text-zinc-500" />
+                Copiar ID da branch
+              </button>
+              {!menuBranch.is_main && (
+                <button type="button" role="menuitem" className={menuItem} onClick={runMenu(() => setTextEdit({ branch: menuBranch, field: 'name', value: menuBranch.name }))}>
+                  <Pencil className="w-4 h-4 text-zinc-500" />
+                  Renomear branch
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className={menuItem}
+                onClick={runMenu(() => setTextEdit({ branch: menuBranch, field: 'description', value: menuBranch.description }))}
+              >
+                <Pencil className="w-4 h-4 text-zinc-500" />
+                Editar descrição
+              </button>
+              {!menuBranch.is_main && !menuBranch.archived && (
+                <>
+                  <button type="button" role="menuitem" className={menuItem} onClick={runMenu(() => openMergeModal(menuBranch))}>
+                    <GitMerge className="w-4 h-4 text-zinc-500" />
+                    Mesclar branch
+                  </button>
+                  <button type="button" role="menuitem" className={menuItem} disabled={menuBranch.behind_count === 0} onClick={runMenu(() => openRebaseModal(menuBranch))}>
+                    <RefreshCw className="w-4 h-4 text-zinc-500" />
+                    Puxar alterações da Main
+                  </button>
+                </>
+              )}
+              {!menuBranch.archived && (
+                <button type="button" role="menuitem" className={menuItem} onClick={runMenu(openTraffic)}>
+                  <ArrowUp className="w-4 h-4 text-zinc-500" />
+                  {menuBranch.is_main ? 'Editar implantação' : 'Implantar'}
+                </button>
+              )}
+              {!menuBranch.archived && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItem}
+                  onClick={runMenu(() => openCreateBranchModal(menuBranch.head_version_id))}
+                >
+                  <GitFork className="w-4 h-4 text-zinc-500" />
+                  Criar branch a partir desta
+                </button>
+              )}
+              {menuBranch.has_draft && (
+                <button type="button" role="menuitem" className={menuItem} onClick={runMenu(() => handleDiscardDraft(menuBranch))}>
+                  <Trash2 className="w-4 h-4 text-zinc-500" />
+                  Descartar rascunho
+                </button>
+              )}
+              {!menuBranch.is_main && (
+                <button type="button" role="menuitem" className={menuItem} onClick={runMenu(() => handleArchiveToggle(menuBranch))}>
+                  {menuBranch.archived ? <ArchiveRestore className="w-4 h-4 text-zinc-500" /> : <Archive className="w-4 h-4 text-zinc-500" />}
+                  {menuBranch.archived ? 'Restaurar' : 'Arquivar'}
+                </button>
+              )}
+            </div>
+          </>,
+          document.body,
+        )}
+
+      <VersionHistoryDrawer
+        branch={historyBranch}
+        agentName={agent.name}
+        entries={history.entries}
+        loading={history.loading}
+        liveVersionId={mainBranch?.head_version_id}
+        onClose={() => setHistoryBranch(null)}
+        onCompare={setCompareEntry}
+        onOpenInEditor={(vId) => {
+          setHistoryBranch(null)
+          onSelectVersion(vId)
+        }}
+      />
+      <VersionGraph
+        open={graphOpen}
+        branches={branches}
+        entries={history.entries}
+        loading={history.loading}
+        onClose={() => setGraphOpen(false)}
+        onCompare={setCompareEntry}
+      />
+      <VersionCompareModal
+        agentId={agent.id}
+        entry={compareEntry}
+        onClose={() => setCompareEntry(null)}
+        onOpenInEditor={(vId) => {
+          setCompareEntry(null)
+          setGraphOpen(false)
+          setHistoryBranch(null)
+          onSelectVersion(vId)
+        }}
+      />
+
+      {/* Renomear branch / editar descrição */}
+      <Modal open={textEdit !== null} onClose={() => setTextEdit(null)}>
+        {textEdit && (
+          <form
+            className="p-6 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              saveBranchText()
+            }}
+          >
+            <h3 className="text-base font-semibold text-zinc-900">
+              {textEdit.field === 'name' ? 'Renomear branch' : `Descrição da branch ${textEdit.branch.name}`}
+            </h3>
+            {textEdit.field === 'name' ? (
+              <input
+                autoFocus
+                required
+                maxLength={140}
+                aria-label="Nome da branch"
+                value={textEdit.value}
+                onChange={(e) => setTextEdit({ ...textEdit, value: e.target.value })}
+                className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            ) : (
+              <textarea
+                autoFocus
+                rows={3}
+                aria-label="Descrição da branch"
+                value={textEdit.value}
+                onChange={(e) => setTextEdit({ ...textEdit, value: e.target.value })}
+                className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-sm text-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900"
+              />
+            )}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setTextEdit(null)}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={savingText}>
+                {savingText ? 'Salvando…' : 'Salvar'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Divisão de tráfego */}
+      <Modal open={trafficOpen} onClose={() => setTrafficOpen(false)} sizeClass="max-w-2xl">
+        <div className="p-6 space-y-5">
+          <div>
+            <h3 className="text-base font-semibold text-zinc-900">Divisão do tráfego</h3>
+            <p className="text-sm text-zinc-500 mt-1">
+              Define que parte das chamadas cada branch atende. A mesma chamada sempre cai na mesma branch, e a soma precisa dar 100%.
+            </p>
+          </div>
+
+          {activeBranches.length >= 2 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {[
+                { label: '100% Main', main: 100, second: 0 },
+                { label: '90% / 10%', main: 90, second: 10 },
+                { label: '50% / 50%', main: 50, second: 50 },
+              ].map((preset) => (
+                <Button
+                  key={preset.label}
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const main = activeBranches.find((b) => b.is_main) || activeBranches[0]
+                    const second = activeBranches.find((b) => b.id !== main.id && (trafficDraft[b.id] ?? 0) > 0) || activeBranches.find((b) => b.id !== main.id)
+                    const next: Record<string, number> = {}
+                    activeBranches.forEach((b) => {
+                      next[b.id] = b.id === main.id ? preset.main : b.id === second?.id ? preset.second : 0
+                    })
+                    setTrafficDraft(next)
+                  }}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-2 max-h-[46vh] overflow-y-auto">
+            {activeBranches.map((b) => {
+              const val = trafficDraft[b.id] ?? b.traffic_percentage ?? 0
+              return (
+                <div key={b.id} className="px-4 py-3 rounded-xl border border-zinc-200 flex items-center gap-4">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-sm font-medium text-zinc-900 truncate block">{b.name}</span>
+                    <span className="text-xs text-zinc-500">
+                      {b.head_version_number ? `Versão ativa: v${b.head_version_number}` : 'Sem versão publicada'}
+                    </span>
                   </div>
-
-                  {/* Ações da Branch */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectVersion(null)
-                        onSelectBranch(b.id)
-                      }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-zinc-900 text-white border-zinc-900'
-                          : 'bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-200'
-                      }`}
-                    >
-                      {isSelected ? 'Branch ativa no editor' : 'Abrir no editor'}
-                    </button>
-
-                    {!b.archived && (
-                      <button
-                        type="button"
-                        onClick={() => openCreateBranchModal(b.head_version_id)}
-                        title="Ramificar a partir desta branch"
-                        className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <GitFork className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>Ramificar</span>
-                      </button>
-                    )}
-
-                    {!b.archived && activeBranches.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => openMergeModal(b)}
-                        className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <GitMerge className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Merge</span>
-                      </button>
-                    )}
-
-                    {!b.is_main && !b.archived && (
-                      <button
-                        type="button"
-                        onClick={() => openRebaseModal(b)}
-                        className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-800 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 text-sky-600" />
-                        <span>Rebase</span>
-                      </button>
-                    )}
-
-                    {b.has_draft && (
-                      <button
-                        type="button"
-                        onClick={() => handleDiscardDraft(b)}
-                        title="Descartar rascunho não publicado nesta branch"
-                        className="px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Descartar draft</span>
-                      </button>
-                    )}
-
-                    {!b.is_main && (
-                      <button
-                        type="button"
-                        disabled={!b.archived && b.traffic_percentage > 0}
-                        onClick={() => handleArchiveToggle(b)}
-                        title={
-                          !b.archived && b.traffic_percentage > 0
-                            ? 'Remova todo o tráfego (0%) desta branch antes de arquivá-la'
-                            : b.archived
-                              ? 'Desarquivar branch'
-                              : 'Arquivar branch'
-                        }
-                        className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-40 text-zinc-600 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        {b.archived ? (
-                          <>
-                            <ArchiveRestore className="w-3.5 h-3.5" />
-                            <span>Restaurar</span>
-                          </>
-                        ) : (
-                          <>
-                            <Archive className="w-3.5 h-3.5" />
-                            <span>Arquivar</span>
-                          </>
-                        )}
-                      </button>
-                    )}
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={val}
+                    aria-label={`Tráfego da branch ${b.name}`}
+                    onChange={(e) => setTrafficDraft((prev) => ({ ...prev, [b.id]: parseInt(e.target.value, 10) || 0 }))}
+                    className="w-40 accent-zinc-900"
+                  />
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={val}
+                      aria-label={`Percentual da branch ${b.name}`}
+                      onChange={(e) =>
+                        setTrafficDraft((prev) => ({ ...prev, [b.id]: Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)) }))
+                      }
+                      className="w-16 px-2 py-1.5 bg-white border border-zinc-200 rounded-lg text-sm text-right tabular-nums text-zinc-900"
+                    />
+                    <span className="text-sm text-zinc-500">%</span>
                   </div>
                 </div>
               )
             })}
-          </motion.div>
-        )}
+          </div>
 
-        {/* ABA 2: HISTÓRICO DE VERSÕES IMUTÁVEIS */}
-        {subTab === 'versions' && (
-          <motion.div
-            key="subtab-versions"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={springStudio}
-            className="bg-white border border-zinc-200 rounded-2xl divide-y divide-zinc-100 text-xs shadow-2xs"
-          >
-            {versions.length === 0 ? (
-              <div className="p-10 text-center text-zinc-400">
-                Nenhuma versão publicada ainda.
-              </div>
-            ) : (
-              versions.map((v) => {
-                const isViewing = viewingVersionId === v.version_id
-                return (
-                  <div
-                    key={v.version_id || v.version}
-                    className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      isViewing ? 'bg-amber-50/50' : 'hover:bg-zinc-50/60'
-                    }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-zinc-950">Versão v{v.version}</span>
-                        {v.version_id && (
-                          <button
-                            type="button"
-                            onClick={() => copyCode(v.version_id)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 hover:bg-zinc-200/70 text-zinc-700 font-mono text-[11px] cursor-pointer"
-                          >
-                            <span>{v.version_id}</span>
-                            {copiedId === v.version_id ? (
-                              <Check className="w-3 h-3 text-emerald-600" />
-                            ) : (
-                              <Copy className="w-3 h-3 text-zinc-400" />
-                            )}
-                          </button>
-                        )}
-                        {v.branch_name && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 font-medium text-[11px]">
-                            <GitBranch className="w-3 h-3" />
-                            {v.branch_name}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-zinc-600">
-                        {v.commit_message || 'Snapshot imutável da configuração do agente'}
-                      </p>
-                      <span className="text-[11px] text-zinc-400 block">
-                        Publicada em {new Date(v.created_at).toLocaleString('pt-BR')}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectVersion(isViewing ? null : v.version_id || String(v.version))
-                        }
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                          isViewing
-                            ? 'bg-amber-600 text-white border-amber-600'
-                            : 'bg-white hover:bg-zinc-50 text-zinc-800 border-zinc-200'
-                        }`}
-                      >
-                        {isViewing ? 'Sair da inspeção' : 'Inspecionar snapshot'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openCreateBranchModal(v.version_id || String(v.version))}
-                        className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 font-medium inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <GitFork className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>Criar branch daqui</span>
-                      </button>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </motion.div>
-        )}
-
-        {/* ABA 3: IMPLANTAÇÃO PERCENTUAL DE TRÁFEGO (TRAFFIC SPLITTING) */}
-        {subTab === 'traffic' && (
-          <motion.div
-            key="subtab-traffic"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={springStudio}
-            className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-6 text-xs shadow-2xs"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-950">
-                  Distribuição determinística de tráfego (Rollout / Teste A/B)
-                </h3>
-                <p className="text-zinc-500 text-xs mt-0.5">
-                  O roteamento usa hash determinístico do ID da conversa/chamada. A soma de todas as
-                  branches ativas deve ser exatamente <strong>100%</strong>.
-                </p>
-              </div>
-
-              {activeBranches.length >= 2 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next: Record<string, number> = {}
-                      activeBranches.forEach((b) => {
-                        next[b.id] = b.is_main ? 100 : 0
-                      })
-                      setTrafficDraft(next)
-                    }}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
-                  >
-                    100% Main
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const main = activeBranches.find((b) => b.is_main) || activeBranches[0]
-                      const second = activeBranches.find((b) => b.id !== main.id)
-                      if (!second) return
-                      const next: Record<string, number> = {}
-                      activeBranches.forEach((b) => {
-                        next[b.id] = b.id === main.id ? 90 : b.id === second.id ? 10 : 0
-                      })
-                      setTrafficDraft(next)
-                    }}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
-                  >
-                    90% / 10% Canary
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const main = activeBranches.find((b) => b.is_main) || activeBranches[0]
-                      const second = activeBranches.find((b) => b.id !== main.id)
-                      if (!second) return
-                      const next: Record<string, number> = {}
-                      activeBranches.forEach((b) => {
-                        next[b.id] = b.id === main.id ? 50 : b.id === second.id ? 50 : 0
-                      })
-                      setTrafficDraft(next)
-                    }}
-                    className="px-2.5 py-1 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-zinc-700 font-medium cursor-pointer"
-                  >
-                    50% / 50% A/B
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              {activeBranches.map((b) => {
-                const val = trafficDraft[b.id] ?? b.traffic_percentage ?? 0
-                return (
-                  <div
-                    key={b.id}
-                    className="p-4 rounded-xl border border-zinc-200/80 bg-zinc-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-zinc-900">{b.name}</span>
-                        <span className="font-mono text-[11px] text-zinc-400">{b.id}</span>
-                        {b.is_main && (
-                          <span className="px-2 py-0.5 rounded-full bg-zinc-900 text-white text-[10px] font-semibold">
-                            Main
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[11px] text-zinc-500 block">
-                        Versão ativa: {b.head_version_id || 'v1'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 sm:w-72">
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={val}
-                        onChange={(e) =>
-                          setTrafficDraft((prev) => ({
-                            ...prev,
-                            [b.id]: parseInt(e.target.value, 10) || 0,
-                          }))
-                        }
-                        className="flex-1 accent-zinc-900"
-                      />
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={val}
-                          onChange={(e) =>
-                            setTrafficDraft((prev) => ({
-                              ...prev,
-                              [b.id]: Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)),
-                            }))
-                          }
-                          className="w-16 px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg font-mono text-right font-semibold text-zinc-900"
-                        />
-                        <span className="text-zinc-500 font-semibold">%</span>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-zinc-100">
-              <div className="flex items-center gap-2">
-                <span className="text-zinc-500">Soma total alocada:</span>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full font-mono font-bold ${
-                    totalTraffic === 100
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-red-50 text-red-700 border border-red-200'
-                  }`}
-                >
-                  {totalTraffic}%
-                </span>
-                {totalTraffic !== 100 && (
-                  <span className="text-red-600 text-[11px]">
-                    (Deve somar exatamente 100% para salvar)
-                  </span>
-                )}
-              </div>
-
+          <div className="flex items-center gap-3 pt-1">
+            <span className={`text-sm tabular-nums ${totalTraffic === 100 ? 'text-zinc-600' : 'text-red-700 font-medium'}`}>
+              Total: {totalTraffic}%{totalTraffic !== 100 && '. Ajuste para somar 100%.'}
+            </span>
+            <div className="ml-auto flex gap-2">
+              <Button variant="secondary" onClick={() => setTrafficOpen(false)}>
+                Cancelar
+              </Button>
               <Button
-                onClick={handleSaveTraffic}
                 disabled={savingTraffic || totalTraffic !== 100}
+                onClick={async () => {
+                  await handleSaveTraffic()
+                  setTrafficOpen(false)
+                }}
               >
-                {savingTraffic ? 'Salvando tráfego…' : 'Implantar divisão de tráfego'}
+                {savingTraffic ? 'Salvando…' : 'Salvar divisão'}
               </Button>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+        </div>
+      </Modal>
 
       {/* MODAL 1: CRIAR NOVA BRANCH */}
       <Modal open={createBranchOpen} onClose={() => setCreateBranchOpen(false)}>
@@ -1034,7 +956,7 @@ export default function AgentVersioningPanel({
           <h3 className="text-sm font-bold text-zinc-950">Criar nova branch</h3>
           <div>
             <label className="block font-semibold text-zinc-800 mb-1">
-              Versão base (<code className="font-mono">parent_version_id</code>)
+              Criar a partir da versão
             </label>
             <select
               value={newBranchParentVer}
@@ -1143,11 +1065,11 @@ export default function AgentVersioningPanel({
       <Modal open={Boolean(mergeModalBranch)} onClose={() => setMergeModalBranch(null)}>
         <div className="p-6 space-y-4 text-xs">
           <h3 className="text-sm font-bold text-zinc-950">
-            Merge da branch &quot;{mergeModalBranch?.name || ''}&quot;
+            Mesclar a branch &quot;{mergeModalBranch?.name || ''}&quot;
           </h3>
           <div>
             <label className="block font-semibold text-zinc-800 mb-1">
-              Branch de destino (<code className="font-mono">target_branch_id</code>)
+              Branch de destino
             </label>
             <select
               value={mergeTargetBranchId}
@@ -1164,7 +1086,7 @@ export default function AgentVersioningPanel({
                 .filter((b) => b.id !== mergeModalBranch?.id)
                 .map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.name} ({b.id}) {b.is_main ? '— Principal' : ''}
+                    {b.name}{b.is_main ? ' (principal)' : ''}
                   </option>
                 ))}
             </select>
@@ -1199,7 +1121,7 @@ export default function AgentVersioningPanel({
                 className="rounded border-zinc-300 text-zinc-900"
               />
               <span>
-                Forçar valores da branch de origem em caso de conflito (<code className="font-mono">force=true</code>)
+                Em caso de conflito, usar os valores da branch de origem
               </span>
             </label>
           </div>
@@ -1249,7 +1171,7 @@ export default function AgentVersioningPanel({
               onClick={handleConfirmMerge}
               disabled={merging || !mergePreview?.can_merge}
             >
-              {merging ? 'Mesclando…' : 'Confirmar Merge'}
+              {merging ? 'Mesclando…' : 'Mesclar branch'}
             </Button>
           </div>
         </div>
@@ -1259,10 +1181,10 @@ export default function AgentVersioningPanel({
       <Modal open={Boolean(rebaseModalBranch)} onClose={() => setRebaseModalBranch(null)}>
         <div className="p-6 space-y-4 text-xs">
           <h3 className="text-sm font-bold text-zinc-950">
-            Rebase de &quot;{rebaseModalBranch?.name || ''}&quot; com a Main
+            Puxar alterações da Main para &quot;{rebaseModalBranch?.name || ''}&quot;
           </h3>
           <p className="text-zinc-600 leading-relaxed">
-            O Rebase puxa as últimas alterações da branch <strong>Main</strong> para esta branch,
+            Traz as últimas alterações da branch <strong>Main</strong> para esta branch,
             preservando todas as configurações que já foram editadas diretamente nesta branch.
           </p>
 
@@ -1304,7 +1226,7 @@ export default function AgentVersioningPanel({
               onClick={handleConfirmRebase}
               disabled={rebasing || !rebasePreview?.can_rebase}
             >
-              {rebasing ? 'Executando Rebase…' : 'Confirmar Rebase'}
+              {rebasing ? 'Atualizando…' : 'Puxar alterações'}
             </Button>
           </div>
         </div>

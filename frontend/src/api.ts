@@ -426,6 +426,10 @@ export type AgentBranch = {
   ahead_of_main: boolean
   behind_main: boolean
   versions_count: number
+  created_by: string
+  conversations_7d: number
+  ahead_count: number
+  behind_count: number
   versions?: AgentVersionSummary[]
   created_at: string
   updated_at: string
