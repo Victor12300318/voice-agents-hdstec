@@ -757,6 +757,9 @@ func (rt *Runtime) RunSessionWithOptions(
 	var muteWarnings int
 	var hallucinationWarnings int
 	var silenceTimer *time.Timer
+	// Quando o Agent se despediu sem que a fala de encerramento do Caller já tivesse sido
+	// transcrita (a transcrição chega atrasada); ver EventCallerTranscript.
+	var agentFarewellAt time.Time
 	endCallToolEnabled := false
 	for _, st := range cfg.SystemTools {
 		if st == "encerrar_conversa" || st == "end_call" {
@@ -1268,6 +1271,23 @@ func (rt *Runtime) RunSessionWithOptions(
 					_ = sendJSON(serverMessage{Type: "caller_transcript", Text: normCaller})
 					recordEventAsync("caller_transcript", map[string]any{"text": normCaller})
 
+					// O Agent acabou de se despedir e a fala de encerramento do Caller só chegou agora.
+					if endCallToolEnabled && !pendingHangupAfterTurn && pendingTransfer == nil &&
+						!agentFarewellAt.IsZero() && time.Since(agentFarewellAt) < 4*time.Second {
+						guardianMu.Lock()
+						closingCallerTurn := lastCallerTurnText
+						guardianMu.Unlock()
+						if isCallerClosing(closingCallerTurn) {
+							recordEventAsync("auto_end_call", map[string]any{
+								"reason": "Agent e Caller se despediram sem a ferramenta de encerrar ser chamada",
+							})
+							callEnding.Store(true)
+							waitAgentPlayback(4 * time.Second)
+							terminate("completed", "agent_ended")
+							return
+						}
+					}
+
 					// Avaliação automática em tempo real dos gatilhos (Triggers) dos procedimentos a partir da fala do Caller
 					// Sob demanda não há ativação por palavra-chave: quem decide é o modelo.
 					if trimmedCaller != "" && len(activeProcedures) > 0 && !onDemandProcedures {
@@ -1409,6 +1429,8 @@ func (rt *Runtime) RunSessionWithOptions(
 							})
 							pendingHangupAfterTurn = true
 							pendingHangupReason = "agent_ended"
+						} else if priorCallerTurns >= 1 && isAgentFarewell(rawAgentTurn) {
+							agentFarewellAt = time.Now()
 						}
 					}
 					if pendingHangupAfterTurn {

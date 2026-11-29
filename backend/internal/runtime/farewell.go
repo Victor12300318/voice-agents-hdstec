@@ -14,6 +14,17 @@ var agentFarewellMarkers = []string{
 	"obrigada por ligar", "obrigado por ligar", "agradece a sua ligacao", "agradece sua ligacao",
 	"agradece o seu contato", "agradece seu contato", "agradecemos a sua ligacao", "agradecemos o seu contato",
 	"precisando, e so chama", "precisando e so chama",
+	"e so falar", "e so chamar", "e so ligar", "e so entrar em contato",
+	// O Agent anuncia que está desligando.
+	"ligacao encerrada", "chamada encerrada", "atendimento encerrado",
+	"encerrando a ligacao", "encerrando a chamada", "encerrando o atendimento",
+	"vou encerrar", "vou desligar", "vou finalizar a ligacao", "vou finalizar a chamada",
+}
+
+// Ofertas de despedida ("se precisar de algo mais, é só falar") não são pergunta ao Caller.
+var agentFarewellOffers = []string{
+	"se precisar de algo mais", "se precisar de mais alguma coisa", "se precisar de mais alguma informacao",
+	"precisando de algo mais", "precisando de mais alguma coisa",
 }
 
 // Sinais de que o Caller deu o atendimento por encerrado.
@@ -35,16 +46,29 @@ func containsAny(text string, markers []string) bool {
 	return false
 }
 
+// isAgentFarewell diz se a fala do Agent é uma despedida (e não uma pergunta ao Caller).
+func isAgentFarewell(agentTurn string) bool {
+	agent := foldDiacriticsPT(agentTurn)
+	if strings.TrimSpace(agent) == "" || strings.Contains(agent, "?") {
+		return false
+	}
+	asking := agent
+	for _, offer := range agentFarewellOffers {
+		asking = strings.ReplaceAll(asking, offer, "")
+	}
+	if containsAny(asking, agentStillAskingMarkers) {
+		return false
+	}
+	return containsAny(agent, agentFarewellMarkers)
+}
+
+// isCallerClosing diz se a fala do Caller deu o atendimento por encerrado.
+func isCallerClosing(callerTurn string) bool {
+	return containsAny(foldDiacriticsPT(callerTurn), callerClosingMarkers)
+}
+
 // isClosingExchange diz se a última fala do Caller encerrou o assunto e a resposta do Agent
 // foi uma despedida.
 func isClosingExchange(callerTurn, agentTurn string) bool {
-	caller := foldDiacriticsPT(callerTurn)
-	agent := foldDiacriticsPT(agentTurn)
-	if strings.TrimSpace(caller) == "" || strings.TrimSpace(agent) == "" {
-		return false
-	}
-	if strings.Contains(agent, "?") || containsAny(agent, agentStillAskingMarkers) {
-		return false
-	}
-	return containsAny(caller, callerClosingMarkers) && containsAny(agent, agentFarewellMarkers)
+	return isCallerClosing(callerTurn) && isAgentFarewell(agentTurn)
 }
