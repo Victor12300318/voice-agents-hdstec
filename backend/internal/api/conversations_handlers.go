@@ -82,7 +82,28 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	if !isUUID(agentID) {
 		agentID = ""
 	}
-	list, err := s.queryConversations(r.Context(), orgID, includeTest, limit, agentID)
+	// from / to (RFC3339) restringem pelo início da conversa; offset pagina além do limite.
+	f := conversationFilter{}
+	if v := r.URL.Query().Get("from"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "from inválido: use data e hora em RFC3339")
+			return
+		}
+		f.From = &t
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "to inválido: use data e hora em RFC3339")
+			return
+		}
+		f.To = &t
+	}
+	if f.Offset, _ = strconv.Atoi(r.URL.Query().Get("offset")); f.Offset < 0 {
+		f.Offset = 0
+	}
+	list, err := s.queryConversationsFiltered(r.Context(), orgID, includeTest, limit, agentID, f)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -90,7 +111,18 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// conversationFilter são os filtros opcionais da lista de conversas.
+type conversationFilter struct {
+	From   *time.Time
+	To     *time.Time
+	Offset int
+}
+
 func (s *Server) queryConversations(ctx context.Context, orgID string, includeTest bool, limit int, agentID string) ([]ConversationListItem, error) {
+	return s.queryConversationsFiltered(ctx, orgID, includeTest, limit, agentID, conversationFilter{})
+}
+
+func (s *Server) queryConversationsFiltered(ctx context.Context, orgID string, includeTest bool, limit int, agentID string, f conversationFilter) ([]ConversationListItem, error) {
 	query := `
 		SELECT c.id, c.organization_id, c.agent_id, c.agent_version_id, c.is_test, c.session_id, c.provider, c.model,
 		       c.status, c.ended_reason, c.started_at, c.ended_at, c.duration_ms, c.config_snapshot, c.variables, c.metadata, c.recording_key,
@@ -98,13 +130,15 @@ func (s *Server) queryConversations(ctx context.Context, orgID string, includeTe
 		       coalesce(a.name, 'Agente Excluído') as agent_name
 		FROM conversations c
 		LEFT JOIN agents a ON a.id = c.agent_id
-		WHERE c.organization_id = $1 AND ($3::text = '' OR c.agent_id::text = $3::text) `
+		WHERE c.organization_id = $1 AND ($3::text = '' OR c.agent_id::text = $3::text)
+		  AND ($4::timestamptz IS NULL OR c.started_at >= $4)
+		  AND ($5::timestamptz IS NULL OR c.started_at < $5) `
 	if !includeTest {
 		query += `AND c.is_test = false `
 	}
-	query += `ORDER BY c.started_at DESC LIMIT $2`
+	query += `ORDER BY c.started_at DESC LIMIT $2 OFFSET $6`
 
-	rows, err := s.Store.Pool.Query(ctx, query, orgID, limit, agentID)
+	rows, err := s.Store.Pool.Query(ctx, query, orgID, limit, agentID, f.From, f.To, f.Offset)
 	if err != nil {
 		return nil, err
 	}

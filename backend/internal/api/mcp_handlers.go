@@ -82,7 +82,7 @@ var apiCatalog = []apiRoute{
 	{"POST", "/api/knowledge-bases/{id}/documents", "Adiciona documento. Body: name, content."},
 	{"DELETE", "/api/knowledge-bases/{id}/documents/{doc_id}", "Apaga documento."},
 
-	{"GET", "/api/conversations", "Lista conversas (chamadas). Query: agent_id, limit, include_test. Traz config_snapshot inteiro: use fields, ex. id,started_at,duration_ms,provider,model,status,ended_reason."},
+	{"GET", "/api/conversations", "Lista conversas (chamadas). Query: agent_id, limit, offset, from e to (RFC3339, pelo início da conversa), include_test. Traz config_snapshot inteiro: use fields, ex. id,started_at,duration_ms,provider,model,status,ended_reason."},
 	{"GET", "/api/conversations/{id}", "Conversa completa: conversation, agent, events[] (type, payload, created_at) e tool_executions[]. Grande: use fields e filter, ex. filter {path:events, field:type, in:[usage,tool_call,procedure_loaded]}."},
 	{"POST", "/api/conversations/{id}/analysis/run", "Refaz a análise pós-chamada."},
 	{"PUT", "/api/conversations/{id}/review", "Salva a revisão humana da conversa."},

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { Globe, Phone, Search } from 'lucide-react'
+import { Download, Globe, Phone, Search } from 'lucide-react'
 import { api, type Conversation } from '../api'
 import ConversationDetailView from './ConversationDetail'
 import { toPrefixedId, toUuid } from '../lib/ids'
@@ -72,6 +72,9 @@ export default function Conversations() {
   )
 }
 
+// Conversas pedidas por página; "Carregar mais" busca a seguinte.
+const PAGE_SIZE = 200
+
 export function ConversationHistory({
   agentId,
   title = 'Histórico de conversas',
@@ -91,17 +94,50 @@ export function ConversationHistory({
   const [channelFilter, setChannelFilter] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
   const [now, setNow] = useState(() => Date.now())
+  // Período: filtrado no servidor, para valer sobre o histórico inteiro e não só o que já carregou.
+  const [period, setPeriod] = useState<'' | 'today' | '7' | '30' | '90' | 'custom'>('')
+  const [customFrom, setCustomFrom] = useState('')
+  const [customTo, setCustomTo] = useState('')
+  const [older, setOlder] = useState<Conversation[]>([])
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  // Já buscou até a última página: a recarga em segundo plano não deve reexibir "Carregar mais".
+  const exhausted = useRef(false)
+
+  const rangeQuery = useMemo(() => {
+    const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+    const localDay = (v: string) => {
+      const [y, m, d] = v.split('-').map(Number)
+      return new Date(y, m - 1, d)
+    }
+    let from: Date | null = null
+    let to: Date | null = null
+    if (period === 'today') from = startOfDay(new Date())
+    else if (period === '7' || period === '30' || period === '90') {
+      from = startOfDay(new Date())
+      from.setDate(from.getDate() - (Number(period) - 1))
+    } else if (period === 'custom') {
+      if (customFrom) from = localDay(customFrom)
+      if (customTo) {
+        to = localDay(customTo)
+        to.setDate(to.getDate() + 1)
+      }
+    }
+    return `${from ? `&from=${encodeURIComponent(from.toISOString())}` : ''}${to ? `&to=${encodeURIComponent(to.toISOString())}` : ''}`
+  }, [period, customFrom, customTo])
+  const baseQuery = `/api/conversations?include_test=true&limit=${PAGE_SIZE}${agentId ? `&agent_id=${encodeURIComponent(agentId)}` : ''}${rangeQuery}`
   const sheetRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let cancelled = false
+    setOlder([])
+    exhausted.current = false
     const load = () =>
-      api<Conversation[]>(
-        `/api/conversations?include_test=true&limit=200${agentId ? `&agent_id=${encodeURIComponent(agentId)}` : ''}`,
-      )
+      api<Conversation[]>(baseQuery)
         .then((list) => {
           if (cancelled) return
           setConversations(list)
+          setHasMore(list.length === PAGE_SIZE && !exhausted.current)
           setErrorMsg('')
           setNow(Date.now())
         })
@@ -116,12 +152,69 @@ export function ConversationHistory({
     return () => {
       cancelled = true
       clearInterval(timer)
+      setHasMore(false)
     }
-  }, [agentId])
+  }, [baseQuery])
+
+  const loadMore = async () => {
+    setLoadingMore(true)
+    try {
+      const offset = (conversations?.length || 0) + older.length
+      const list = await api<Conversation[]>(`${baseQuery}&offset=${offset}`)
+      setOlder((prev) => [...prev, ...list])
+      exhausted.current = list.length < PAGE_SIZE
+      setHasMore(!exhausted.current)
+    } catch (e) {
+      setErrorMsg((e as Error).message)
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
+  // Primeira página (recarregada em segundo plano) mais as páginas antigas já pedidas, sem repetir.
+  const allConversations = useMemo(() => {
+    if (!conversations) return null
+    const seen = new Set(conversations.map((c) => c.id))
+    return [...conversations, ...older.filter((c) => !seen.has(c.id))]
+  }, [conversations, older])
+
+  const exportCsv = () => {
+    const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+    const rows = filtered.map((c) =>
+      [
+        c.id,
+        c.agent_name || '',
+        c.metadata?.analysis?.call_summary_title || '',
+        new Date(c.started_at).toLocaleString('pt-BR'),
+        c.duration_ms != null ? Math.round(c.duration_ms / 1000) : '',
+        c.status,
+        c.ended_reason || '',
+        c.metadata?.analysis?.call_successful || '',
+        c.is_test ? 'teste' : 'produção',
+        c.direction || '',
+        c.from_number || '',
+        c.to_number || '',
+        c.model || '',
+        c.cost_usd ?? '',
+        c.cost_brl ?? '',
+        (c.metadata?.review?.tags || []).join(' | '),
+      ]
+        .map(cell)
+        .join(';'),
+    )
+    const header = 'id;agente;titulo;inicio;duracao_s;status;encerramento;resultado;ambiente;canal;de;para;modelo;custo_usd;custo_brl;tags'
+    // BOM para o Excel abrir os acentos certos.
+    const blob = new Blob(['\ufeff' + [header, ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `conversas-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
-    return (conversations || []).filter((c) => {
+    return (allConversations || []).filter((c) => {
       if (scope === 'production' && c.is_test) return false
       if (scope === 'test' && !c.is_test) return false
       if (agentFilter && (c.agent_name || '') !== agentFilter) return false
@@ -141,14 +234,14 @@ export function ConversationHistory({
         v.toLowerCase().includes(term),
       )
     })
-  }, [conversations, scope, search, agentFilter, resultFilter, channelFilter])
+  }, [allConversations, scope, search, agentFilter, resultFilter, channelFilter])
 
   const agentNames = useMemo(
     () =>
-      [...new Set((conversations || []).map((c) => c.agent_name || '').filter(Boolean))].sort((a, b) =>
+      [...new Set((allConversations || []).map((c) => c.agent_name || '').filter(Boolean))].sort((a, b) =>
         a.localeCompare(b, 'pt-BR'),
       ),
-    [conversations],
+    [allConversations],
   )
 
   const openIndex = openId ? filtered.findIndex((c) => c.id === openId) : -1
@@ -181,13 +274,13 @@ export function ConversationHistory({
   }
 
   const counts = useMemo(() => {
-    const list = conversations || []
+    const list = allConversations || []
     return {
       all: list.length,
       production: list.filter((c) => !c.is_test).length,
       test: list.filter((c) => c.is_test).length,
     }
-  }, [conversations])
+  }, [allConversations])
 
   return (
     <div className="max-w-[1040px] mx-auto pt-6">
@@ -263,19 +356,65 @@ export function ConversationHistory({
             <option value="phone">Telefone</option>
             <option value="web">Navegador</option>
           </select>
-          {(agentFilter || resultFilter || channelFilter) && (
+          <select
+            value={period}
+            onChange={(e) => setPeriod(e.target.value as typeof period)}
+            aria-label="Filtrar por período"
+            className={`${filterCls} ${period ? 'text-zinc-950' : 'text-zinc-600'}`}
+          >
+            <option value="">Todo o período</option>
+            <option value="today">Hoje</option>
+            <option value="7">Últimos 7 dias</option>
+            <option value="30">Últimos 30 dias</option>
+            <option value="90">Últimos 90 dias</option>
+            <option value="custom">Personalizado</option>
+          </select>
+          {period === 'custom' && (
+            <>
+              <input
+                type="date"
+                value={customFrom}
+                max={customTo || undefined}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                aria-label="Data inicial"
+                className={filterCls}
+              />
+              <input
+                type="date"
+                value={customTo}
+                min={customFrom || undefined}
+                onChange={(e) => setCustomTo(e.target.value)}
+                aria-label="Data final"
+                className={filterCls}
+              />
+            </>
+          )}
+          {(agentFilter || resultFilter || channelFilter || period) && (
             <button
               type="button"
               onClick={() => {
                 setAgentFilter('')
                 setResultFilter('')
                 setChannelFilter('')
+                setPeriod('')
+                setCustomFrom('')
+                setCustomTo('')
               }}
               className="h-8 px-2 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition-colors duration-75 cursor-pointer"
             >
               Limpar filtros
             </button>
           )}
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+            title="Baixa em CSV as conversas listadas, com os filtros aplicados"
+            className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-black/10 bg-white text-xs font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-45 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Exportar
+          </button>
         </div>
       </div>
 
@@ -430,6 +569,19 @@ export function ConversationHistory({
           </tbody>
         </table>
       </div>
+
+      {hasMore && (
+        <div className="flex justify-center pt-4">
+          <button
+            type="button"
+            onClick={loadMore}
+            disabled={loadingMore}
+            className="h-9 px-4 rounded-xl border border-black/10 bg-white text-sm font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-45 cursor-pointer"
+          >
+            {loadingMore ? 'Carregando...' : 'Carregar conversas mais antigas'}
+          </button>
+        </div>
+      )}
 
       {/* Detalhe da conversa: painel que desliza da direita por cima da lista */}
       {createPortal(
