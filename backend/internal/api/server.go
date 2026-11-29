@@ -37,7 +37,7 @@ type Server struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	protected := func(h http.HandlerFunc) http.Handler { return s.requireAuth(h) }
-	s.mux = mux
+	s.mux = s.idBoundary(mux)
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -140,7 +140,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /ws/conversations/{agent_id}", s.Runtime.ServeWS)
 	}
 
-	return s.logRequests(mux)
+	return s.logRequests(s.mux)
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {
@@ -167,6 +167,9 @@ func (r *statusRecorder) WriteHeader(code int) {
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	if iw, ok := w.(*idWriter); ok {
+		v = encodeIDs(v, iw.kind)
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)

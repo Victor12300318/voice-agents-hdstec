@@ -337,6 +337,9 @@ func (s *Server) mcpCallAPI(r *http.Request, a apiAuth, rawArgs json.RawMessage)
 		return "requisição inválida: " + err.Error(), true
 	}
 	inner.Header.Set("Content-Type", "application/json")
+	if f := r.Header.Get(idFormatHeader); f != "" {
+		inner.Header.Set(idFormatHeader, f)
+	}
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, inner)
 
