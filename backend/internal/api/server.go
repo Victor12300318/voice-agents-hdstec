@@ -86,6 +86,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/tools/{id}", protected(s.updateTool))
 	mux.Handle("DELETE /api/tools/{id}", protected(s.deleteTool))
 	mux.Handle("POST /api/tools/{id}/test", protected(s.testTool))
+	mux.Handle("GET /api/tools/{id}/executions", protected(s.toolExecutions))
+	mux.Handle("GET /api/tools/{id}/stats", protected(s.toolStats))
 
 	// Procedures do Agent (Draft)
 	mux.Handle("GET /api/agents/{id}/procedures", protected(s.listProcedures))

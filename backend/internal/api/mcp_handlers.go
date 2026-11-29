@@ -69,6 +69,8 @@ var apiCatalog = []apiRoute{
 	{"PUT", "/api/tools/{id}", "Atualiza ferramenta. Mesmo body da criação."},
 	{"DELETE", "/api/tools/{id}", "Apaga ferramenta."},
 	{"POST", "/api/tools/{id}/test", "Executa a ferramenta de verdade (chama o sistema externo)."},
+	{"GET", "/api/tools/{id}/executions", "Histórico de execuções da ferramenta, com agente, branch, pedido e resposta. Query: status, from, to, limit, offset. Use fields."},
+	{"GET", "/api/tools/{id}/stats", "Uso da ferramenta: total de chamadas, latência média, série diária e agentes que dependem dela. Query: days."},
 
 	{"GET", "/api/knowledge-bases", "Bases de conhecimento da organização."},
 	{"POST", "/api/knowledge-bases", "Cria base. Body: name, description."},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -304,6 +305,65 @@ func (s *Server) getTool(w http.ResponseWriter, r *http.Request) {
 	}
 	t.SecretHeaders = nil
 	writeJSON(w, http.StatusOK, t)
+}
+
+// toolExecutions lista o histórico de execuções da ferramenta. Query: status, from, to
+// (RFC 3339), limit e offset.
+func (s *Server) toolExecutions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	orgID := auth.FromContext(r.Context()).OrganizationID
+	if _, err := s.Store.GetTool(r.Context(), orgID, id); err != nil {
+		s.notFoundOr(w, r, err)
+		return
+	}
+	q := r.URL.Query()
+	f := store.ToolLogFilter{Status: strings.TrimSpace(q.Get("status"))}
+	f.Limit, _ = strconv.Atoi(q.Get("limit"))
+	f.Offset, _ = strconv.Atoi(q.Get("offset"))
+	if f.Offset < 0 {
+		f.Offset = 0
+	}
+	for name, dst := range map[string]**time.Time{"from": &f.From, "to": &f.To} {
+		if v := strings.TrimSpace(q.Get(name)); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, name+" inválido: use o formato 2026-01-31T00:00:00Z")
+				return
+			}
+			*dst = &t
+		}
+	}
+	list, err := s.Store.ListToolExecutionLogs(r.Context(), orgID, id, f)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"executions": list})
+}
+
+// toolStats resume o uso da ferramenta. Query: days (padrão 7).
+func (s *Server) toolStats(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !isUUID(id) {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	orgID := auth.FromContext(r.Context()).OrganizationID
+	if _, err := s.Store.GetTool(r.Context(), orgID, id); err != nil {
+		s.notFoundOr(w, r, err)
+		return
+	}
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	st, err := s.Store.ToolStats(r.Context(), orgID, id, days, "")
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) updateTool(w http.ResponseWriter, r *http.Request) {
