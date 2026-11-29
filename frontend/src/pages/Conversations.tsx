@@ -136,7 +136,7 @@ export function ConversationHistory({
       if (!term) return true
       const title: string = c.metadata?.analysis?.call_summary_title || ''
       const tags: string[] = c.metadata?.review?.tags || []
-      // A busca aceita o ID novo (conv_…) e o UUID que webhooks e variáveis recebem.
+      // A busca aceita o ID novo (conv_…) e o UUID das conversas antigas.
       return [title, c.agent_name || '', c.from_number || '', c.id, toUuid(c.id), c.model, ...tags].some((v) =>
         v.toLowerCase().includes(term),
       )

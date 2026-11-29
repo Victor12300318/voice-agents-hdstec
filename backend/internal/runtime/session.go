@@ -16,6 +16,7 @@ import (
 
 	"voiceagent/internal/billing"
 	"voiceagent/internal/guardian"
+	"voiceagent/internal/ids"
 	"voiceagent/internal/knowledge"
 	"voiceagent/internal/procedures"
 	"voiceagent/internal/recording"
@@ -616,7 +617,7 @@ func (rt *Runtime) RunSessionWithOptions(
 	var ps *preparedSession
 	if prewarmPS, wasPrewarmed, prewarmErr := rt.consumePrewarmedCall(ctx, opts.CallSid); wasPrewarmed && prewarmErr == nil && prewarmPS != nil && prewarmPS.provSess != nil {
 		ps = prewarmPS
-		ps.allVars["system__conversation_id"] = conv.ID
+		ps.allVars["system__conversation_id"] = ids.Encode(ids.Conversation, conv.ID)
 	} else {
 		if prewarmPS != nil {
 			for _, dev := range prewarmPS.deferredEvents {

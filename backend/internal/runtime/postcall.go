@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"voiceagent/internal/ids"
 	"voiceagent/internal/store"
 )
 
@@ -465,9 +466,9 @@ func buildPostCallWebhookPayload(conv store.Conversation, agentName string, turn
 		"type":            "post_call_transcription",
 		"event_timestamp": now.Unix(),
 		"data": map[string]any{
-			"agent_id":        conv.AgentID,
+			"agent_id":        ids.Encode(ids.Agent, conv.AgentID),
 			"agent_name":      agentName,
-			"conversation_id": conv.ID,
+			"conversation_id": ids.Encode(ids.Conversation, conv.ID),
 			"status":          "done",
 			"transcript":      turns,
 			"metadata": map[string]any{

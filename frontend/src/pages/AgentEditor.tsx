@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
-import { toPrefixedId, toUuid } from '../lib/ids'
+import { toPrefixedId } from '../lib/ids'
 import Sheet from '../components/Sheet'
 import Modal from '../components/Modal'
 import Button from '../components/Button'
@@ -2456,10 +2456,10 @@ export default function AgentEditor() {
                     </span>
                     <pre className="font-mono text-[11px] leading-relaxed overflow-x-auto">{`{
   "caller_id": "+5511999998888",
-  "agent_id": "${toUuid(id)}",
+  "agent_id": "${id}",
   "called_number": "+551140041234",
   "call_sid": "CA1234567890abcdef",
-  "conversation_id": "uuid-da-conversa"
+  "conversation_id": "conv_..."
 }`}</pre>
                   </div>
 

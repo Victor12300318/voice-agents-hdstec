@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"voiceagent/internal/ids"
 )
 
 // Declared é uma Dynamic Variable declarada no Agent.
@@ -69,6 +71,8 @@ func System(now time.Time, loc *time.Location, conversationID string) map[string
 	case h >= 12 && h < 18:
 		greeting = "Boa tarde"
 	}
+	// Webhooks e o modelo recebem o mesmo ID que o painel mostra (conv_…, agent_…).
+	conversationID = ids.Encode(ids.Conversation, conversationID)
 	dias := []string{"domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"}
 	return map[string]string{
 		"horario":                 greeting,
@@ -90,6 +94,7 @@ func SystemForCall(
 	conversationID, agentID, callerID, calledNumber, callSid, timezone string,
 ) map[string]string {
 	m := System(now, loc, conversationID)
+	agentID = ids.Encode(ids.Agent, agentID)
 	m["system__agent_id"] = agentID
 	m["system__current_agent_id"] = agentID
 	m["system__caller_id"] = callerID
@@ -183,6 +188,8 @@ func FetchInitiationData(
 		return res, fmt.Errorf("%w: %s", ErrInitiation, fmt.Sprintf(format, a...))
 	}
 
+	req.AgentID = ids.Encode(ids.Agent, req.AgentID)
+	req.ConversationID = ids.Encode(ids.Conversation, req.ConversationID)
 	if req.CallerID == "" && req.Caller != "" {
 		req.CallerID = req.Caller
 	}

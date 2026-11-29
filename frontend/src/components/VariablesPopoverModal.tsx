@@ -33,7 +33,7 @@ export const SYSTEM_VARIABLES_CATALOG: VariableCatalogItem[] = [
   {
     name: 'id_conversa',
     category: 'system',
-    description: 'Identificador único (UUID) da conversa em andamento.',
+    description: 'Identificador único da conversa em andamento (conv_…).',
     example: 'conv_9401m3s8tj69etmapa6khbgpapvz',
   },
   {
