@@ -65,7 +65,9 @@ var apiCatalog = []apiRoute{
 	{"DELETE", "/api/agents/{id}/procedures/{proc_id}", "Apaga procedimento."},
 
 	{"GET", "/api/tools", "Ferramentas (webhooks e MCPs) da organização, com estatísticas."},
-	{"POST", "/api/tools", "Cria ferramenta. Body: name, description, kind (webhook|mcp), input_schema, config, secret_headers, timeout_ms, active."},
+	{"GET", "/api/secrets", "Segredos do workspace (id, name, used_by). O valor nunca é devolvido; criar e editar é só pelo painel."},
+	{"GET", "/api/auth-connections", "Conexões de autenticação (id, name, kind bearer|basic|api_key, header_name, username, used_by). O segredo nunca é devolvido; criar e editar é só pelo painel."},
+	{"POST", "/api/tools", "Cria ferramenta. Body: name, description, kind (webhook|mcp), input_schema, config, secret_headers, timeout_ms, active. Credenciais: config.api_schema.auth_connection = id de uma conexão; cabeçalho secreto = {type: secret, name, secret_id}."},
 	{"POST", "/api/tools/mcp/discover", "Lista as ferramentas de um servidor MCP externo."},
 	{"GET", "/api/tools/{id}", "Uma ferramenta (cabeçalhos secretos não são devolvidos)."},
 	{"PUT", "/api/tools/{id}", "Atualiza ferramenta. Mesmo body da criação."},
@@ -106,6 +108,13 @@ var mcpDeniedRoutes = map[string]bool{
 	"PUT /api/integrations/langfuse":       true,
 	"POST /api/integrations/langfuse/test": true,
 	"POST /api/integrations/langfuse/send": true,
+	// Valores de segredos e conexões só entram pelo painel.
+	"POST /api/secrets":                  true,
+	"PUT /api/secrets/{id}":              true,
+	"DELETE /api/secrets/{id}":           true,
+	"POST /api/auth-connections":         true,
+	"PUT /api/auth-connections/{id}":     true,
+	"DELETE /api/auth-connections/{id}":  true,
 }
 
 func mcpPathAllowed(path string) bool {

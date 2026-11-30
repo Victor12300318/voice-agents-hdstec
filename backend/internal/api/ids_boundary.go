@@ -60,7 +60,10 @@ func (s *Server) idBoundary(mux *http.ServeMux) http.Handler {
 				}
 			}
 		}
-		if r.Body != nil && strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		// Corpos que carregam credenciais não são reescritos: um valor secreto pode, por acaso,
+		// ter a forma de um ID com prefixo. Nessas rotas o ID vem só no caminho.
+		credentialBody := strings.HasPrefix(p, "/api/secrets") || strings.HasPrefix(p, "/api/auth-connections") || strings.HasPrefix(p, "/api/integrations/")
+		if r.Body != nil && !credentialBody && strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
 			if err == nil {
 				raw = decodeIDsInJSON(raw)
@@ -163,6 +166,10 @@ func rootIDKind(pattern string) string {
 		return ids.PhoneNumber
 	case "tokens":
 		return ids.Token
+	case "secrets":
+		return ids.Secret
+	case "auth-connections":
+		return ids.AuthConn
 	}
 	return ""
 }
@@ -183,6 +190,7 @@ var idKindOfKey = map[string]string{
 	"organization_id": ids.Organization, "organization": ids.Organization,
 	"user_id": ids.User, "published_by": ids.User, "created_by": ids.User, "reviewed_by": ids.User,
 	"mcp_server_id": ids.MCPServer,
+	"secret_id":     ids.Secret, "auth_connection_id": ids.AuthConn,
 }
 
 // idOpaqueKeys são subárvores com dados de terceiros (o que o modelo enviou, o que o webhook

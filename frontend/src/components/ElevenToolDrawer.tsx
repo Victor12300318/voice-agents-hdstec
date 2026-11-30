@@ -12,7 +12,6 @@ import {
   Trash2,
   X,
   Play,
-  ExternalLink,
   Copy,
   Check,
 } from 'lucide-react'
@@ -25,7 +24,11 @@ import {
   type ToolHeaderSchema,
   type ToolAssignment,
   type ToolResponseMock,
+  type WorkspaceSecret,
+  type AuthConnection,
 } from '../api'
+import { toPrefixedId } from '../lib/ids'
+import { AUTH_KIND_LABEL, AuthConnectionDialog, SecretDialog } from './CredentialDialogs'
 
 export type ToolCategory = 'webhook' | 'client' | 'mcp' | 'code'
 export type ToolDrawerTab = 'overview' | 'config' | 'mocks' | 'logs'
@@ -72,8 +75,14 @@ export default function ElevenToolDrawer({
   // Campos de Webhook / API Schema
   const [method, setMethod] = useState<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>('GET')
   const [url, setUrl] = useState('')
+  // Conexão de autenticação escolhida (id) e as credenciais do workspace disponíveis.
   const [authConnection, setAuthConnection] = useState<string>('')
-  const [authTokenValue, setAuthTokenValue] = useState<string>('')
+  const [workspaceSecrets, setWorkspaceSecrets] = useState<WorkspaceSecret[]>([])
+  const [authConnections, setAuthConnections] = useState<AuthConnection[]>([])
+  const [connDialogOpen, setConnDialogOpen] = useState(false)
+  // Linha de cabeçalho que pediu "Novo segredo"; o segredo criado é escolhido nela.
+  const [secretDialogRow, setSecretDialogRow] = useState<number | null>(null)
+  const [codeSecrets, setCodeSecrets] = useState<string[]>([])
   const [contentType, setContentType] = useState<
     'application/json' | 'application/x-www-form-urlencoded'
   >('application/json')
@@ -113,7 +122,6 @@ export default function ElevenToolDrawer({
   const [mcpApprovalPolicy, setMcpApprovalPolicy] = useState<
     'always_ask' | 'fine_grained' | 'no_approval'
   >('no_approval')
-  const [mcpSecretToken, setMcpSecretToken] = useState('')
   const [mcpParams, setMcpParams] = useState<ToolParamSchema[]>([])
   const [discoveringMcp, setDiscoveringMcp] = useState(false)
   const [mcpDiscoverResult, setMcpDiscoverResult] = useState<{
@@ -151,6 +159,12 @@ export default function ElevenToolDrawer({
   const [saving, setSaving] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
+  useEffect(() => {
+    if (!open) return
+    api<WorkspaceSecret[]>('/api/secrets').then(setWorkspaceSecrets).catch(() => {})
+    api<AuthConnection[]>('/api/auth-connections').then(setAuthConnections).catch(() => {})
+  }, [open])
+
   // Inicializa o estado quando abre a gaveta
   useEffect(() => {
     if (!open) return
@@ -175,10 +189,16 @@ export default function ElevenToolDrawer({
       )
       setUrl(apiSchema?.url || cfg.url || '')
       setContentType((apiSchema?.content_type as any) || 'application/json')
-      setAuthConnection(apiSchema?.auth_connection ? String(apiSchema.auth_connection) : '')
-      setAuthTokenValue('')
+      // A configuração guarda o UUID; as listas do workspace vêm com o ID com prefixo.
+      setAuthConnection(
+        typeof apiSchema?.auth_connection === 'string' ? toPrefixedId('authconn', apiSchema.auth_connection) : '',
+      )
       setResponseFilter(apiSchema?.response_filter ? String(apiSchema.response_filter) : '')
-      setRequestHeaders(apiSchema?.request_headers || [])
+      setRequestHeaders(
+        (apiSchema?.request_headers || []).map((h) =>
+          h.type === 'secret' ? { ...h, value: '', secret_id: toPrefixedId('secret', h.secret_id || '') } : h,
+        ),
+      )
       setPathParams(apiSchema?.path_params_schema || [])
       setQueryParams(apiSchema?.query_params_schema || [])
 
@@ -243,7 +263,6 @@ export default function ElevenToolDrawer({
       // MCP tool
       setMcpTransport((cfg.transport as any) || 'SSE')
       setMcpApprovalPolicy((cfg.approval_policy as any) || 'no_approval')
-      setMcpSecretToken('')
       setMcpParams(
         (editingTool.input_schema || []).map((p) => ({
           name: p.name,
@@ -266,6 +285,7 @@ export default function ElevenToolDrawer({
         })),
       )
       setCodeContextConfig(cfg.context_object?.config || {})
+      setCodeSecrets(cfg.context_object?.secrets || [])
     } else {
       setKind(initialKind)
       setName('')
@@ -273,7 +293,7 @@ export default function ElevenToolDrawer({
       setMethod('GET')
       setUrl('')
       setAuthConnection('')
-      setAuthTokenValue('')
+      setCodeSecrets([])
       setContentType('application/json')
       setResponseFilter('')
       setRequestHeaders([])
@@ -297,7 +317,6 @@ export default function ElevenToolDrawer({
       setClientParams([])
       setMcpTransport('SSE')
       setMcpApprovalPolicy('no_approval')
-      setMcpSecretToken('')
       setMcpParams([])
       setCodeSource(DEFAULT_CODE_TEMPLATE)
       setCodeParams([
@@ -465,8 +484,7 @@ export default function ElevenToolDrawer({
       parameters: codeParams,
       context_object: {
         config: codeContextConfig,
-        secrets: [],
-        auth_connections: [],
+        secrets: codeSecrets,
       },
       response_timeout_secs: responseTimeoutSecs,
       dynamic_variables: {
@@ -645,6 +663,9 @@ export default function ElevenToolDrawer({
       if (parsed.context_object?.config) {
         setCodeContextConfig(parsed.context_object.config)
       }
+      if (Array.isArray(parsed.context_object?.secrets)) {
+        setCodeSecrets(parsed.context_object.secrets)
+      }
 
       return true
     } catch (err: any) {
@@ -678,8 +699,8 @@ export default function ElevenToolDrawer({
       const ctx = {
         args: parsedArgs,
         config: codeContextConfig,
+        // Os segredos do workspace só existem no servidor; no teste do navegador ficam vazios.
         secrets: {},
-        auth_connections: {},
       }
       // Transforma "export default async (ctx) =>" em uma função executável
       const executableBody = codeSource.replace(/export\s+default\s+/, 'return ')
@@ -712,20 +733,6 @@ export default function ElevenToolDrawer({
     }
   }
 
-  const buildMcpSecretHeaders = () => {
-    const secHeaders: Record<string, string> = {}
-    for (const h of requestHeaders) {
-      if (h.name.trim() && h.value.trim()) {
-        secHeaders[h.name.trim()] = h.value.trim()
-      }
-    }
-    const tok = mcpSecretToken.trim()
-    if (tok) {
-      secHeaders['Authorization'] = /^(Bearer|Basic|ApiKey)\s+/i.test(tok) ? tok : `Bearer ${tok}`
-    }
-    return secHeaders
-  }
-
   const handleDiscoverMcp = async () => {
     if (!url.trim()) {
       setErrorMsg('Informe a URL do servidor MCP para testar a conexão.')
@@ -735,7 +742,6 @@ export default function ElevenToolDrawer({
     setMcpDiscoverResult(null)
     setErrorMsg('')
     try {
-      const secHeaders = buildMcpSecretHeaders()
       const res = await api<{
         connected: boolean
         transport?: string
@@ -748,7 +754,7 @@ export default function ElevenToolDrawer({
           url: url.trim(),
           transport: mcpTransport,
           request_headers: requestHeaders,
-          secret_headers: Object.keys(secHeaders).length > 0 ? secHeaders : undefined,
+          auth_connection: authConnection,
         }),
       })
       setMcpDiscoverResult(res)
@@ -821,27 +827,6 @@ export default function ElevenToolDrawer({
         codeParams.forEach(pushParam)
       }
 
-      // Coleta cabeçalhos secretos para secret_headers do backend
-      const secHeaders: Record<string, string> = {}
-      for (const h of requestHeaders) {
-        if (h.name.trim() && h.value.trim()) {
-          secHeaders[h.name.trim()] = h.value.trim()
-        }
-      }
-      if (authConnection === 'bearer' && authTokenValue.trim()) {
-        secHeaders['Authorization'] = authTokenValue.trim().startsWith('Bearer ')
-          ? authTokenValue.trim()
-          : `Bearer ${authTokenValue.trim()}`
-      } else if (authConnection === 'api_key' && authTokenValue.trim()) {
-        secHeaders['X-API-Key'] = authTokenValue.trim()
-      }
-      if (kind === 'mcp' && mcpSecretToken.trim()) {
-        const tok = mcpSecretToken.trim()
-        secHeaders['Authorization'] = /^(Bearer|Basic|ApiKey)\s+/i.test(tok)
-          ? tok
-          : `Bearer ${tok}`
-      }
-
       const domains = followRedirectsDomains
         .split(',')
         .map((d) => d.trim())
@@ -855,7 +840,6 @@ export default function ElevenToolDrawer({
         input_schema: llmInputSchema,
         timeout_ms: Math.max(1000, Math.min(60000, responseTimeoutSecs * 1000)),
         active: true,
-        secret_headers: Object.keys(secHeaders).length > 0 ? secHeaders : undefined,
         config: {
           url: url.trim(),
           method: kind === 'webhook' ? method : 'POST',
@@ -874,7 +858,7 @@ export default function ElevenToolDrawer({
                 : null,
             request_headers: requestHeaders,
             content_type: contentType,
-            auth_connection: authConnection || null,
+            auth_connection: kind === 'webhook' || kind === 'mcp' ? authConnection || null : null,
             mtls_auth_connection: null,
             response_filter: responseFilter || null,
           },
@@ -896,8 +880,7 @@ export default function ElevenToolDrawer({
           code: codeSource,
           context_object: {
             config: codeContextConfig,
-            secrets: [],
-            auth_connections: [],
+            secrets: codeSecrets,
           },
           transport: mcpTransport,
           approval_policy: mcpApprovalPolicy,
@@ -924,6 +907,118 @@ export default function ElevenToolDrawer({
       setSaving(false)
     }
   }
+
+  const fieldCls =
+    'px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-900 focus:outline-none focus:border-zinc-400'
+  const setHeader = (idx: number, patch: Partial<ToolHeaderSchema>) =>
+    setRequestHeaders(requestHeaders.map((h, i) => (i === idx ? { ...h, ...patch } : h)))
+
+  // Autenticação: uma conexão do workspace. O token não é digitado na ferramenta.
+  const authField = (
+    <div>
+      <label htmlFor="tool-auth-connection" className="block text-xs font-semibold text-zinc-900 mb-1.5">
+        Autenticação
+      </label>
+      <select
+        id="tool-auth-connection"
+        value={authConnection}
+        onChange={(e) => setAuthConnection(e.target.value)}
+        className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-900 focus:outline-none focus:border-zinc-400 transition-colors"
+      >
+        <option value="">Sem autenticação</option>
+        {authConnections.map((conn) => (
+          <option key={conn.id} value={conn.id}>
+            {conn.name} — {AUTH_KIND_LABEL[conn.kind] || conn.kind}
+          </option>
+        ))}
+        {authConnection && !authConnections.some((conn) => conn.id === authConnection) && (
+          <option value={authConnection}>Conexão não encontrada</option>
+        )}
+      </select>
+      <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+        <button type="button" onClick={() => setConnDialogOpen(true)} className="underline hover:text-zinc-800">
+          Criar nova conexão
+        </button>
+        <span>·</span>
+        <a href="/organization/secrets" target="_blank" rel="noreferrer" className="underline hover:text-zinc-800">
+          Gerenciar conexões e segredos
+        </a>
+      </div>
+    </div>
+  )
+
+  const headerRows = requestHeaders.length > 0 && (
+    <div className="space-y-2 pt-1">
+      {requestHeaders.map((h, idx) => (
+        <div
+          key={idx}
+          className="bg-white border border-zinc-200/90 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center shadow-2xs"
+        >
+          <select
+            value={h.type || 'value'}
+            aria-label="Tipo do cabeçalho"
+            onChange={(e) =>
+              setHeader(idx, { type: e.target.value as ToolHeaderSchema['type'], value: '', secret_id: undefined })
+            }
+            className={`sm:col-span-3 ${fieldCls}`}
+          >
+            <option value="value">Valor</option>
+            <option value="secret">Segredo</option>
+            <option value="dynamic_variable">Variável dinâmica</option>
+          </select>
+          <input
+            type="text"
+            value={h.name}
+            aria-label="Nome do cabeçalho"
+            placeholder="Nome (ex: X-API-Key)"
+            onChange={(e) => setHeader(idx, { name: e.target.value })}
+            className={`sm:col-span-4 font-mono ${fieldCls}`}
+          />
+          {h.type === 'secret' ? (
+            <select
+              value={h.secret_id || ''}
+              aria-label="Segredo do workspace"
+              onChange={(e) => {
+                if (e.target.value === '__new__') setSecretDialogRow(idx)
+                else setHeader(idx, { secret_id: e.target.value })
+              }}
+              className={`sm:col-span-4 ${fieldCls}`}
+            >
+              <option value="">Escolha um segredo…</option>
+              {workspaceSecrets.map((sec) => (
+                <option key={sec.id} value={sec.id}>
+                  {sec.name}
+                </option>
+              ))}
+              {h.secret_id && !workspaceSecrets.some((sec) => sec.id === h.secret_id) && (
+                <option value={h.secret_id}>Segredo não encontrado</option>
+              )}
+              <option value="__new__">+ Novo segredo…</option>
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={h.value}
+              aria-label={h.type === 'dynamic_variable' ? 'Nome da variável' : 'Valor do cabeçalho'}
+              placeholder={h.type === 'dynamic_variable' ? 'Nome da variável' : 'Valor do cabeçalho'}
+              onChange={(e) => setHeader(idx, { value: e.target.value })}
+              className={`sm:col-span-4 font-mono ${fieldCls}`}
+            />
+          )}
+          <div className="sm:col-span-1 flex justify-end">
+            <button
+              type="button"
+              aria-label="Remover cabeçalho"
+              onClick={() => setRequestHeaders(requestHeaders.filter((_, i) => i !== idx))}
+              className="p-1 text-zinc-400 hover:text-red-600 rounded-lg"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
 
   const getHeaderMeta = () => {
     switch (kind) {
@@ -1126,7 +1221,14 @@ export default function ElevenToolDrawer({
   }
 
   return (
-    <Sheet open={open} onClose={onClose} side="right" sizeClass={editingTool ? 'max-w-5xl' : 'max-w-2xl'}>
+    <>
+    <Sheet
+      open={open}
+      // Com um diálogo de credencial aberto, Esc fecha só o diálogo.
+      onClose={connDialogOpen || secretDialogRow !== null ? () => {} : onClose}
+      side="right"
+      sizeClass={editingTool ? 'max-w-5xl' : 'max-w-2xl'}
+    >
       <div className="h-full flex flex-col overflow-hidden bg-white text-zinc-900 font-sans">
         {/* =====================================================================
             CABEÇALHO DA GAVETA (Idêntico à Imagem 1: [Ícone] Título 📖 ... ×)
@@ -1361,68 +1463,13 @@ export default function ElevenToolDrawer({
                           placeholder="https://api.example.com/v1"
                           className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-zinc-400 transition-colors"
                         />
-                        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-zinc-500 flex-wrap">
-                          <span>Digite</span>
-                          <kbd className="px-1 py-0.5 bg-zinc-100 border border-zinc-200 rounded text-[10px] font-mono text-zinc-700">
-                            {'{{'}
-                          </kbd>
-                          <span>para usar uma</span>
-                          <span className="underline decoration-zinc-400">
-                            variável de ambiente
-                          </span>
-                          <span>·</span>
-                          <a
-                            href="https://elevenlabs.io/docs/eleven-agents/customization/tools/webhook-tools"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 hover:text-zinc-800"
-                          >
-                            Documentos <ExternalLink className="w-2.5 h-2.5" />
-                          </a>
-                        </div>
+                        <p className="mt-1.5 text-[11px] text-zinc-500">
+                          Use <code className="font-mono">{'{{variavel}}'}</code> para uma variável dinâmica e{' '}
+                          <code className="font-mono">{'{parametro}'}</code> para um parâmetro de caminho.
+                        </p>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-zinc-900 mb-1.5">
-                          Autenticação
-                        </label>
-                        <select
-                          value={authConnection}
-                          onChange={(e) => setAuthConnection(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-600 focus:outline-none focus:border-zinc-400 transition-colors"
-                        >
-                          <option value="">
-                            O espaço de trabalho não tem conexões de autenticação
-                          </option>
-                          <option value="bearer">Bearer Token (Authorization: Bearer ...)</option>
-                          <option value="api_key">API Key (Header X-API-Key)</option>
-                          <option value="basic">Basic Auth (Authorization: Basic ...)</option>
-                        </select>
-                        {authConnection !== '' && (
-                          <input
-                            type="password"
-                            value={authTokenValue}
-                            onChange={(e) => setAuthTokenValue(e.target.value)}
-                            placeholder={
-                              authConnection === 'bearer'
-                                ? 'Cole o Bearer Token...'
-                                : 'Cole a credencial / chave secreta...'
-                            }
-                            className="mt-2 w-full px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-xs font-mono text-zinc-900 focus:outline-none focus:border-zinc-400"
-                          />
-                        )}
-                        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
-                          <button
-                            type="button"
-                            onClick={() => setAuthConnection('bearer')}
-                            className="hover:text-zinc-800"
-                          >
-                            Criar nova conexão de autenticação
-                          </button>
-                          <span>·</span>
-                          <span>Variáveis de ambiente</span>
-                        </div>
-                      </div>
+                      {authField}
                     </>
                   )}
 
@@ -1481,22 +1528,7 @@ export default function ElevenToolDrawer({
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-zinc-900 mb-1.5">
-                          Token Secreto (Opcional — Header Authorization)
-                        </label>
-                        <input
-                          type="password"
-                          value={mcpSecretToken}
-                          onChange={(e) => setMcpSecretToken(e.target.value)}
-                          placeholder={
-                            editingTool?.has_secrets
-                              ? 'Token secreto já salvo (deixe em branco para manter)'
-                              : 'Bearer ...'
-                          }
-                          className="w-full px-3 py-2 bg-white border border-zinc-200 rounded-lg text-xs font-mono text-zinc-900"
-                        />
-                      </div>
+                      {authField}
 
                       <div className="pt-1 space-y-2.5">
                         <div className="flex items-center justify-between gap-3">
@@ -1815,70 +1847,7 @@ export default function ElevenToolDrawer({
                       </button>
                     </div>
 
-                    {requestHeaders.length > 0 && (
-                      <div className="space-y-2 pt-1">
-                        {requestHeaders.map((h, idx) => (
-                          <div
-                            key={idx}
-                            className="bg-white border border-zinc-200/90 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center shadow-2xs"
-                          >
-                            <select
-                              value={h.type || 'value'}
-                              onChange={(e) => {
-                                const next = [...requestHeaders]
-                                next[idx] = { ...h, type: e.target.value as any }
-                                setRequestHeaders(next)
-                              }}
-                              className="sm:col-span-3 px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs text-zinc-800"
-                            >
-                              <option value="value">Valor</option>
-                              <option value="secret">Segredo</option>
-                              <option value="dynamic_variable">Variável dinâmica</option>
-                            </select>
-
-                            <input
-                              type="text"
-                              value={h.name}
-                              placeholder="Nome (ex: Authorization)"
-                              onChange={(e) => {
-                                const next = [...requestHeaders]
-                                next[idx] = { ...h, name: e.target.value }
-                                setRequestHeaders(next)
-                              }}
-                              className="sm:col-span-4 px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs font-mono text-zinc-900"
-                            />
-
-                            <input
-                              type={h.type === 'secret' ? 'password' : 'text'}
-                              value={h.value}
-                              placeholder={
-                                h.type === 'dynamic_variable'
-                                  ? 'Nome da variável'
-                                  : 'Valor do cabeçalho'
-                              }
-                              onChange={(e) => {
-                                const next = [...requestHeaders]
-                                next[idx] = { ...h, value: e.target.value }
-                                setRequestHeaders(next)
-                              }}
-                              className="sm:col-span-4 px-2.5 py-1.5 bg-white border border-zinc-200 rounded-lg text-xs font-mono text-zinc-900"
-                            />
-
-                            <div className="sm:col-span-1 flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setRequestHeaders(requestHeaders.filter((_, i) => i !== idx))
-                                }
-                                className="p-1 text-zinc-400 hover:text-red-600 rounded-lg"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {headerRows}
                   </div>
 
                   {/* CARD 3: PARÂMETROS DE CAMINHO (Imagem 2) */}
@@ -2137,48 +2106,7 @@ export default function ElevenToolDrawer({
                       </button>
                     </div>
 
-                    {requestHeaders.length > 0 && (
-                      <div className="space-y-2">
-                        {requestHeaders.map((h, idx) => (
-                          <div
-                            key={idx}
-                            className="bg-white border border-zinc-200 rounded-xl p-3 flex items-center gap-2"
-                          >
-                            <input
-                              type="text"
-                              value={h.name}
-                              placeholder="Header"
-                              onChange={(e) => {
-                                const next = [...requestHeaders]
-                                next[idx] = { ...h, name: e.target.value }
-                                setRequestHeaders(next)
-                              }}
-                              className="w-1/3 px-2.5 py-1.5 border border-zinc-200 rounded-lg text-xs font-mono"
-                            />
-                            <input
-                              type="text"
-                              value={h.value}
-                              placeholder="Valor"
-                              onChange={(e) => {
-                                const next = [...requestHeaders]
-                                next[idx] = { ...h, value: e.target.value }
-                                setRequestHeaders(next)
-                              }}
-                              className="flex-1 px-2.5 py-1.5 border border-zinc-200 rounded-lg text-xs font-mono"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRequestHeaders(requestHeaders.filter((_, i) => i !== idx))
-                              }
-                              className="text-zinc-400 hover:text-red-600"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    {headerRows}
                   </div>
 
                   {/* Parâmetros da ferramenta MCP */}
@@ -2428,6 +2356,46 @@ export default function ElevenToolDrawer({
                     )}
                   </div>
                 </>
+              )}
+
+              {kind === 'code' && (
+                <div className="bg-[#f7f7f8] border border-zinc-200/70 rounded-2xl p-4 space-y-3">
+                  <div>
+                    <h3 className="text-[13px] font-semibold text-zinc-900">Segredos</h3>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Segredos do workspace que o código lê em <code>ctx.secrets.&lt;NOME&gt;</code>. No teste pelo
+                      navegador eles ficam vazios; o valor só existe na execução real.
+                    </p>
+                  </div>
+                  {workspaceSecrets.length === 0 ? (
+                    <p className="text-xs text-zinc-500">
+                      Nenhum segredo no workspace.{' '}
+                      <a href="/organization/secrets" target="_blank" rel="noreferrer" className="underline">
+                        Criar segredo
+                      </a>
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-x-4 gap-y-2">
+                      {workspaceSecrets.map((sec) => (
+                        <label key={sec.id} className="inline-flex items-center gap-2 text-xs font-mono text-zinc-800">
+                          <input
+                            type="checkbox"
+                            checked={codeSecrets.includes(sec.name)}
+                            onChange={(e) =>
+                              setCodeSecrets(
+                                e.target.checked
+                                  ? [...codeSecrets, sec.name]
+                                  : codeSecrets.filter((n) => n !== sec.name),
+                              )
+                            }
+                            className="rounded border-zinc-300 text-zinc-900"
+                          />
+                          {sec.name}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               {/* ===============================================================
@@ -2801,5 +2769,22 @@ export default function ElevenToolDrawer({
         </div>
       </div>
     </Sheet>
+    <AuthConnectionDialog
+      open={connDialogOpen}
+      onClose={() => setConnDialogOpen(false)}
+      onSaved={(conn) => {
+        setAuthConnections((list) => [...list, conn])
+        setAuthConnection(conn.id)
+      }}
+    />
+    <SecretDialog
+      open={secretDialogRow !== null}
+      onClose={() => setSecretDialogRow(null)}
+      onSaved={(sec) => {
+        setWorkspaceSecrets((list) => [...list, sec])
+        if (secretDialogRow !== null) setHeader(secretDialogRow, { secret_id: sec.id })
+      }}
+    />
+    </>
   )
 }

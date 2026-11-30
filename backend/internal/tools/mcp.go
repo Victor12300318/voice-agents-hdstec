@@ -99,6 +99,9 @@ func (m *MCPSession) applyHeaders(req *http.Request, accept string) {
 			if name == "" {
 				continue
 			}
+			if h.Type == "secret" {
+				continue // vem de ResolvedHeaders
+			}
 			val := h.Value
 			if h.Type == "dynamic_variable" {
 				if dv, ok := m.vars[h.Value]; ok {
@@ -114,6 +117,9 @@ func (m *MCPSession) applyHeaders(req *http.Request, accept string) {
 		if strings.TrimSpace(k) != "" {
 			req.Header.Set(k, interpolateVars(v, m.vars))
 		}
+	}
+	for k, v := range m.tool.ResolvedHeaders {
+		req.Header.Set(k, v)
 	}
 	if m.sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", m.sessionID)
@@ -171,6 +177,9 @@ func loadCachedMCPTools(tool store.Tool, targetURL string) ([]MCPToolDef, string
 // ConnectMCPSession estabelece a sessão MCP (auto-detectando Streamable HTTP vs Legacy SSE)
 // e lista todas as ferramentas expostas pelo servidor via tools/list.
 func ConnectMCPSession(ctx context.Context, httpClient *http.Client, tool store.Tool, vars map[string]string) (*MCPSession, []MCPToolDef, error) {
+	if err := credentialsReady(tool); err != nil {
+		return nil, nil, err
+	}
 	targetURL := resolveMCPTargetURL(tool, vars)
 	if targetURL == "" {
 		return nil, nil, errors.New("URL do servidor MCP não configurada")
@@ -205,6 +214,9 @@ func ConnectMCPSession(ctx context.Context, httpClient *http.Client, tool store.
 // ConnectOrWarmMCPSession retorna imediatamente as definições de tools em cache (0ms no início da chamada)
 // enquanto abre a sessão MCP em background; se ainda não houver cache, conecta de forma síncrona.
 func ConnectOrWarmMCPSession(ctx context.Context, httpClient *http.Client, tool store.Tool, vars map[string]string) (*MCPSession, []MCPToolDef, error) {
+	if err := credentialsReady(tool); err != nil {
+		return nil, nil, err
+	}
 	targetURL := resolveMCPTargetURL(tool, vars)
 	if targetURL == "" {
 		return nil, nil, errors.New("URL do servidor MCP não configurada")

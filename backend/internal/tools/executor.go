@@ -31,6 +31,9 @@ type ExecutionResult struct {
 
 type Executor struct {
 	HTTPClient *http.Client
+	// Credentials lê segredos e conexões de autenticação do workspace. Sem ela, ferramentas que
+	// dependem de credenciais falham em vez de sair sem autenticação.
+	Credentials CredentialSource
 }
 
 func NewExecutor(client *http.Client) *Executor {
@@ -64,6 +67,15 @@ func (e *Executor) ExecuteWithVars(ctx context.Context, tool store.Tool, args ma
 	if mockRes, matched := CheckResponseMocks(tool, args); matched {
 		mockRes.DurationMS = int(time.Since(start).Milliseconds())
 		return mockRes
+	}
+
+	if err := ResolveCredentials(execCtx, e.Credentials, &tool); err != nil {
+		return ExecutionResult{
+			Status:       "error",
+			Result:       map[string]any{"success": false, "error": "credencial da ferramenta indisponível"},
+			DurationMS:   int(time.Since(start).Milliseconds()),
+			ErrorMessage: err.Error(),
+		}
 	}
 
 	// 2. Mescla placeholders de variáveis dinâmicas + variáveis reais da conversa
@@ -290,6 +302,9 @@ func (e *Executor) executeWebhook(ctx context.Context, tool store.Tool, args map
 			if name == "" {
 				continue
 			}
+			if h.Type == "secret" {
+				continue // vem de ResolvedHeaders
+			}
 			val := h.Value
 			if h.Type == "dynamic_variable" {
 				if dv, ok := vars[h.Value]; ok {
@@ -303,6 +318,9 @@ func (e *Executor) executeWebhook(ctx context.Context, tool store.Tool, args map
 	}
 	for k, v := range tool.SecretHeaders {
 		req.Header.Set(k, interpolateVars(v, vars))
+	}
+	for k, v := range tool.ResolvedHeaders {
+		req.Header.Set(k, v)
 	}
 
 	resp, err := e.HTTPClient.Do(req)
@@ -375,8 +393,9 @@ func (e *Executor) executeCode(ctx context.Context, tool store.Tool, args map[st
 			configMap[k] = interpolateVars(v, vars)
 		}
 	}
+	// ctx.secrets: os segredos do workspace listados em context_object.secrets, pelo nome.
 	secretsMap := map[string]string{}
-	for k, v := range tool.SecretHeaders {
+	for k, v := range tool.ResolvedSecrets {
 		secretsMap[k] = v
 	}
 
@@ -396,8 +415,7 @@ func (e *Executor) executeCode(ctx context.Context, tool store.Tool, args map[st
 	ctxPayload, _ := json.Marshal(map[string]any{
 		"args":             args,
 		"config":           configMap,
-		"secrets":          secretsMap,
-		"auth_connections": map[string]string{},
+		"secrets": secretsMap,
 	})
 
 	runnerCode := fmt.Sprintf(`import fn from './tool.mjs';

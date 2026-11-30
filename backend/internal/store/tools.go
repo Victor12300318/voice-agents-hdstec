@@ -22,6 +22,8 @@ type ToolHeaderSchema struct {
 	Type  string `json:"type"` // value | secret | dynamic_variable
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// SecretID: segredo do workspace enviado neste cabeçalho (type = "secret"). O valor não fica aqui.
+	SecretID string `json:"secret_id,omitempty"`
 }
 
 type ToolRequestBodySchema struct {
@@ -112,6 +114,12 @@ type Tool struct {
 	Active         bool              `json:"active"`
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
+
+	// Credenciais do workspace lidas na hora da chamada (tools.ResolveCredentials). Nunca são
+	// gravadas nem serializadas.
+	ResolvedHeaders     map[string]string `json:"-"`
+	ResolvedSecrets     map[string]string `json:"-"`
+	CredentialsResolved bool              `json:"-"`
 }
 
 type ToolWithStats struct {

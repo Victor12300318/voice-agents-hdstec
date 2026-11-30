@@ -269,6 +269,10 @@ func (s *Server) createTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orgID := auth.FromContext(r.Context()).OrganizationID
+	if errs := s.normalizeToolCredentialRefs(r.Context(), orgID, &req.Config); len(errs) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "dados inválidos", "errors": errs})
+		return
+	}
 	active := true
 	if req.Active != nil {
 		active = *req.Active
@@ -381,6 +385,10 @@ func (s *Server) updateTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orgID := auth.FromContext(r.Context()).OrganizationID
+	if errs := s.normalizeToolCredentialRefs(r.Context(), orgID, &req.Config); len(errs) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "dados inválidos", "errors": errs})
+		return
+	}
 	updateSecrets := len(req.SecretHeaders) > 0
 	active := true
 	if req.Active != nil {
@@ -443,6 +451,7 @@ func (s *Server) testTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	executor := tools.NewExecutor(s.HTTPClient)
+	executor.Credentials = s.Store
 	res := executor.ExecuteWithVars(r.Context(), t, callArgs, req.DynamicVariables)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":        res.Status,
@@ -462,6 +471,7 @@ func (s *Server) discoverMCPTools(w http.ResponseWriter, r *http.Request) {
 		Transport      string                   `json:"transport"`
 		RequestHeaders []store.ToolHeaderSchema `json:"request_headers"`
 		SecretHeaders  map[string]string        `json:"secret_headers"`
+		AuthConnection *string                  `json:"auth_connection"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -504,6 +514,19 @@ func (s *Server) discoverMCPTools(w http.ResponseWriter, r *http.Request) {
 
 	if strings.TrimSpace(t.Config.URL) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "URL do servidor MCP é obrigatória"})
+		return
+	}
+	// O teste usa o que está no formulário: a conexão escolhida e os cabeçalhos secretos por referência.
+	t.OrganizationID = orgID
+	if req.AuthConnection != nil {
+		if t.Config.APISchema == nil {
+			t.Config.APISchema = &store.ToolAPISchema{}
+		}
+		t.Config.APISchema.AuthConnection = *req.AuthConnection
+	}
+	t.CredentialsResolved = false
+	if err := tools.ResolveCredentials(r.Context(), s.Store, &t); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"connected": false, "error": err.Error(), "tools": []tools.MCPToolDef{}})
 		return
 	}
 

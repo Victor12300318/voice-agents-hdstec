@@ -151,11 +151,32 @@ func TestRootIDKind(t *testing.T) {
 		"GET /api/conversations/{id}":               ids.Conversation,
 		"PUT /api/phone-numbers/{id}":               ids.PhoneNumber,
 		"GET /api/tokens":                           ids.Token,
+		"GET /api/secrets":                          ids.Secret,
+		"PUT /api/auth-connections/{id}":            ids.AuthConn,
 		"GET /api/dashboard":                        "",
 	}
 	for pattern, want := range cases {
 		if got := rootIDKind(pattern); got != want {
 			t.Errorf("rootIDKind(%q) = %q, queria %q", pattern, got, want)
 		}
+	}
+}
+
+// O valor de um segredo chega ao handler exatamente como foi digitado, mesmo com cara de ID.
+func TestIDBoundaryLeavesCredentialBodiesAlone(t *testing.T) {
+	value := ids.Encode(ids.Secret, "11111111-2222-3333-4444-555555555555")
+	body := `{"name":"X","value":"` + value + `"}`
+	var got string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/secrets", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+	})
+	s := &Server{}
+	req := httptest.NewRequest("POST", "/api/secrets", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	s.idBoundary(mux).ServeHTTP(httptest.NewRecorder(), req)
+	if got != body {
+		t.Fatalf("corpo reescrito: %s", got)
 	}
 }

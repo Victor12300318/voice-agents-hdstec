@@ -15,6 +15,7 @@ import {
   AudioWaveform,
   PhoneCall,
   KeyRound,
+  Lock,
   PanelLeft,
   MoreHorizontal,
   Activity,
@@ -34,6 +35,7 @@ import AnalyticsPage from './pages/Analytics'
 import PhoneNumbersPage from './pages/PhoneNumbers'
 import ApiTokensPage from './pages/ApiTokens'
 import ObservabilityPage from './pages/Observability'
+import CredentialsPage from './pages/Credentials'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import BrandLogo, { BRAND_NAME } from './components/BrandLogo'
 
@@ -130,6 +132,7 @@ export default function App() {
       { label: 'Procedimentos', path: '/skills', icon: ListTree },
       { label: 'Analytics', path: '/analytics', icon: BarChart2 },
       { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
+      { label: 'Segredos e conexões', path: '/organization/secrets', icon: Lock },
       { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
       { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
     ].map((p) => ({ id: `page-${p.path}`, group: 'Espaço de trabalho', label: p.label, icon: p.icon, run: () => navigate(p.path) })),
@@ -165,6 +168,7 @@ export default function App() {
 
   const deployItems = [
     { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
+    { label: 'Segredos e conexões', path: '/organization/secrets', icon: Lock },
     { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
     { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
   ]
@@ -178,6 +182,7 @@ export default function App() {
     if (location.pathname.startsWith('/conversations')) return 'Conversas'
     if (location.pathname.startsWith('/analytics')) return 'Analytics'
     if (location.pathname.startsWith('/phone-numbers')) return 'Telefonia'
+    if (location.pathname.startsWith('/organization/secrets')) return 'Segredos e conexões'
     if (location.pathname.startsWith('/organization/tokens')) return 'Tokens de API'
     if (location.pathname.startsWith('/organization/observability')) return 'Observabilidade'
     if (location.pathname.startsWith('/organization/settings')) return 'Configurações'
@@ -537,6 +542,7 @@ export default function App() {
                 <Route path="/knowledge" element={<KnowledgeBases />} />
                 <Route path="/phone-numbers" element={<PhoneNumbersPage />} />
                 <Route path="/analytics" element={<AnalyticsPage />} />
+                <Route path="/organization/secrets" element={<CredentialsPage />} />
                 <Route path="/organization/tokens" element={<ApiTokensPage />} />
                 <Route path="/organization/observability" element={<ObservabilityPage />} />
                 <Route path="*" element={<Navigate to="/agents" replace />} />

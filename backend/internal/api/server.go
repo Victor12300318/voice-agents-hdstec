@@ -85,6 +85,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/integrations/langfuse/send", s.requirePanel(http.HandlerFunc(s.sendLangfuse)))
 
 	// Ferramentas (Tools) da Organization
+	// Segredos e conexões de autenticação: a lista (sem valores) é de leitura geral; escrever é só pelo painel.
+	mux.Handle("GET /api/secrets", protected(s.listSecrets))
+	mux.Handle("POST /api/secrets", s.requirePanel(http.HandlerFunc(s.createSecret)))
+	mux.Handle("PUT /api/secrets/{id}", s.requirePanel(http.HandlerFunc(s.updateSecret)))
+	mux.Handle("DELETE /api/secrets/{id}", s.requirePanel(http.HandlerFunc(s.deleteSecret)))
+	mux.Handle("GET /api/auth-connections", protected(s.listAuthConnections))
+	mux.Handle("POST /api/auth-connections", s.requirePanel(http.HandlerFunc(s.createAuthConnection)))
+	mux.Handle("PUT /api/auth-connections/{id}", s.requirePanel(http.HandlerFunc(s.updateAuthConnection)))
+	mux.Handle("DELETE /api/auth-connections/{id}", s.requirePanel(http.HandlerFunc(s.deleteAuthConnection)))
+
 	mux.Handle("GET /api/tools", protected(s.listTools))
 	mux.Handle("POST /api/tools", protected(s.createTool))
 	mux.Handle("POST /api/tools/mcp/discover", protected(s.discoverMCPTools))

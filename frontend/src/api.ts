@@ -73,6 +73,30 @@ export type ToolHeaderSchema = {
   type: 'value' | 'secret' | 'dynamic_variable'
   name: string
   value: string
+  /** type = 'secret': id do segredo do workspace enviado neste cabeçalho. */
+  secret_id?: string
+}
+
+/** Segredo do workspace. O valor nunca volta da API. */
+export type WorkspaceSecret = {
+  id: string
+  name: string
+  created_at: string
+  updated_at: string
+  /** Nomes das ferramentas que usam o segredo. */
+  used_by: string[]
+}
+
+/** Conexão de autenticação reutilizável. O segredo nunca volta da API. */
+export type AuthConnection = {
+  id: string
+  name: string
+  kind: 'bearer' | 'basic' | 'api_key'
+  header_name: string
+  username: string
+  created_at: string
+  updated_at: string
+  used_by: string[]
 }
 
 export type ToolRequestBodySchema = {

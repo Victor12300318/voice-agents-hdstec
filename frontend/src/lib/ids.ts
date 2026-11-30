@@ -2,7 +2,7 @@
 // antigo. Links antigos trazem UUID na URL; para comparar com o que a API devolveu, convertemos
 // para o formato novo (base32 dos 16 bytes do UUID, igual ao backend).
 
-export type IdKind = 'agent' | 'tool' | 'conv' | 'proc' | 'kb' | 'kbdoc' | 'phnum'
+export type IdKind = 'agent' | 'tool' | 'conv' | 'proc' | 'kb' | 'kbdoc' | 'phnum' | 'secret' | 'authconn'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'

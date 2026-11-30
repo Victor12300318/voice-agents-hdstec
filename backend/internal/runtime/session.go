@@ -607,6 +607,7 @@ func (rt *Runtime) RunSessionWithOptions(
 	}
 
 	executor := tools.NewExecutor(rt.HTTPClient)
+	executor.Credentials = rt.Store
 	// ragKBIDs/ragEnabled mudam quando a conversa é transferida para outro Agent.
 	var ragKBIDs []string
 	var ragEnabled atomic.Bool
@@ -2977,7 +2978,12 @@ func (rt *Runtime) bindAgentToolsAndMCP(
 			defer wg.Done()
 			discCtx, discCancel := context.WithTimeout(ctx, 6*time.Second)
 			defer discCancel()
-			sess, remoteTools, discErr := tools.ConnectOrWarmMCPSession(discCtx, rt.HTTPClient, toolItem, allVars)
+			var sess *tools.MCPSession
+			var remoteTools []tools.MCPToolDef
+			discErr := tools.ResolveCredentials(discCtx, rt.Store, &toolItem)
+			if discErr == nil {
+				sess, remoteTools, discErr = tools.ConnectOrWarmMCPSession(discCtx, rt.HTTPClient, toolItem, allVars)
+			}
 			mcpMu.Lock()
 			mcpResults[toolItem.ID] = mcpResult{
 				tool:        toolItem,
