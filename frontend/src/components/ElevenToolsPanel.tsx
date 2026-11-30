@@ -700,15 +700,6 @@ export default function ElevenToolsPanel({
                 <h2 className="text-[15px] font-semibold text-zinc-950 tracking-tight">
                   Transferência de agente (transfer_to_agent)
                 </h2>
-                <a
-                  href="https://elevenlabs.io/docs/eleven-agents/customization/tools/system-tools/agent-transfer"
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Documentação oficial de Transferência de Agente"
-                  className="text-zinc-400 hover:text-zinc-700"
-                >
-                  <BookOpen className="w-4 h-4" />
-                </a>
               </div>
             </div>
 
@@ -730,7 +721,7 @@ export default function ElevenToolsPanel({
                     built_in_tools.transfer_to_agent (JSON)
                   </h3>
                   <p className="text-[11px] text-zinc-500">
-                    Estrutura JSON compatível com a API e SDK da ElevenLabs.
+                    Estrutura JSON da transferência entre agentes.
                   </p>
                 </div>
                 {transferJsonError && (

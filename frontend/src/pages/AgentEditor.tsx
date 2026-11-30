@@ -1794,7 +1794,6 @@ export default function AgentEditor() {
                   <RichPromptCard
                     title="Primeira mensagem"
                     subtitle="A primeira mensagem que o agente dirá. Se estiver vazia, o agente aguardará o usuário iniciar a conversa."
-                    showDisclosureLink={true}
                     shadedBg={false}
                     value={form.first_message}
                     onChange={(next) => updateFormField({ first_message: next })}

@@ -4,7 +4,6 @@ import {
   Wrench,
   Blocks,
   Code2,
-  BookOpen,
   Video,
   ChevronRight,
   ChevronDown,
@@ -1026,7 +1025,6 @@ export default function ElevenToolDrawer({
         return {
           icon: Wrench,
           title: editingTool ? 'Editar ferramenta cliente' : 'Adicionar ferramenta cliente',
-          docUrl: 'https://elevenlabs.io/docs/eleven-agents/customization/tools/client-tools',
         }
       case 'mcp':
         return {
@@ -1034,19 +1032,16 @@ export default function ElevenToolDrawer({
           title: editingTool
             ? 'Editar ferramenta de integração'
             : 'Adicionar ferramenta de integração',
-          docUrl: 'https://elevenlabs.io/docs/eleven-agents/customization/tools/mcp',
         }
       case 'code':
         return {
           icon: Code2,
           title: editingTool ? 'Editar ferramenta código' : 'Adicionar ferramenta código',
-          docUrl: 'https://elevenlabs.io/docs/eleven-agents/customization/tools/code-tools',
         }
       default:
         return {
           icon: Webhook,
           title: editingTool ? 'Editar ferramenta webhook' : 'Adicionar ferramenta webhook',
-          docUrl: 'https://elevenlabs.io/docs/eleven-agents/customization/tools/webhook-tools',
         }
     }
   }
@@ -1250,15 +1245,6 @@ export default function ElevenToolDrawer({
               <h2 className="text-[15px] font-semibold text-zinc-950 tracking-tight">
                 {headerMeta.title}
               </h2>
-              <a
-                href={headerMeta.docUrl}
-                target="_blank"
-                rel="noreferrer"
-                title="Abrir documentação oficial da ElevenLabs"
-                className="text-zinc-400 hover:text-zinc-700 transition-colors"
-              >
-                <BookOpen className="w-4 h-4" />
-              </a>
             </div>
           </div>
 
@@ -1335,7 +1321,7 @@ export default function ElevenToolDrawer({
                     Configuração JSON da Ferramenta ({kind})
                   </h3>
                   <p className="text-[11px] text-zinc-500">
-                    Edite ou cole diretamente o JSON no padrão oficial da ElevenLabs.
+                    Edite ou cole diretamente o JSON da ferramenta.
                   </p>
                 </div>
                 <button
@@ -2406,15 +2392,7 @@ export default function ElevenToolDrawer({
                   <h3 className="text-[13px] font-semibold text-zinc-900">Variáveis Dinâmicas</h3>
                   <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
                     As variáveis nos parâmetros da ferramenta serão substituídas por valores reais
-                    quando a conversa começar.{' '}
-                    <a
-                      href="https://elevenlabs.io/docs/eleven-agents/customization/personalization/dynamic-variables"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-zinc-900 font-medium hover:underline"
-                    >
-                      Saiba mais
-                    </a>
+                    quando a conversa começar.
                   </p>
                 </div>
 
@@ -2504,14 +2482,6 @@ export default function ElevenToolDrawer({
                       Configure quais variáveis dinâmicas podem ser atualizadas quando esta
                       ferramenta retorna uma resposta.
                     </p>
-                    <a
-                      href="https://elevenlabs.io/docs/eleven-agents/customization/tools/webhook-tools"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-zinc-900 font-medium hover:underline inline-block mt-0.5"
-                    >
-                      Saiba mais
-                    </a>
                   </div>
                   <button
                     type="button"
@@ -2733,15 +2703,6 @@ export default function ElevenToolDrawer({
               <Code2 className="w-3.5 h-3.5 text-zinc-600" />
               <span>{isJsonMode ? 'Formulário visual' : 'Editar como JSON'}</span>
             </button>
-            <a
-              href={headerMeta.docUrl}
-              target="_blank"
-              rel="noreferrer"
-              title="Ver esquema JSON na documentação"
-              className="p-1.5 text-zinc-400 hover:text-zinc-700 rounded-lg transition-colors"
-            >
-              <BookOpen className="w-4 h-4" />
-            </a>
           </div>
 
           <div className="flex items-center gap-2">

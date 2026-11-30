@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Maximize2, Globe, X, Braces, BookOpen, Wand2, ArrowUpRight } from 'lucide-react'
+import { Maximize2, Globe, X, Braces, BookOpen, Wand2 } from 'lucide-react'
 import Modal from './Modal'
 import Toggle from './Toggle'
 import { type DeclaredVariable } from '../api'
@@ -173,7 +173,6 @@ interface RichPromptCardProps {
   subtitle?: string
   showBookIcon?: boolean
   showWandButton?: boolean
-  showDisclosureLink?: boolean
   shadedBg?: boolean
   value: string
   onChange: (next: string) => void
@@ -219,7 +218,6 @@ export function RichPromptCard({
   subtitle,
   showBookIcon = false,
   showWandButton = false,
-  showDisclosureLink = false,
   shadedBg = false,
   value,
   onChange,
@@ -281,18 +279,7 @@ export function RichPromptCard({
           </h3>
           {subtitle && (
             <p className="text-xs text-zinc-500 mt-0.5">
-              {subtitle}{' '}
-              {showDisclosureLink && (
-                <a
-                  href="https://elevenlabs.io/docs/eleven-agents/best-practices/prompting-guide"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-zinc-800 font-medium underline underline-offset-2 inline-flex items-center gap-0.5"
-                >
-                  Requisitos de Divulgação
-                  <ArrowUpRight className="w-3 h-3" />
-                </a>
-              )}
+              {subtitle}
             </p>
           )}
         </div>

@@ -7,7 +7,6 @@ import {
   Undo2,
   Redo2,
   Copy,
-  BookOpen,
   Shield,
   Link2,
   Inbox,
@@ -715,15 +714,6 @@ export default function NotionProcedureWorkspace({
                 <Copy className="w-4 h-4" />
               </button>
             )}
-            <a
-              href="https://elevenlabs.io/docs/eleven-agents/customization/procedures/free-form-procedures"
-              target="_blank"
-              rel="noreferrer"
-              title="Documentação de Procedures"
-              className="p-1.5 hover:bg-zinc-100 hover:text-zinc-950 rounded-lg transition-colors duration-75"
-            >
-              <BookOpen className="w-4 h-4" />
-            </a>
           </div>
 
           {activeProc && (

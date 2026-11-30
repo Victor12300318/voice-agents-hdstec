@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { springStudio, transitionPopover } from '../components/motion'
 import {
-  BookOpen,
   Webhook,
   Wrench,
   Blocks,
@@ -185,15 +184,6 @@ export default function MCPsPage() {
       {/* Topo: Título "Ferramentas 📖" */}
       <div className="flex items-center gap-2">
         <h1 className="text-2xl font-bold tracking-tight text-zinc-950">Ferramentas</h1>
-        <a
-          href="https://elevenlabs.io/docs/eleven-agents/customization/tools"
-          target="_blank"
-          rel="noreferrer"
-          title="Documentação de Ferramentas da ElevenLabs"
-          className="text-zinc-400 hover:text-zinc-700 transition-colors"
-        >
-          <BookOpen className="w-4 h-4" />
-        </a>
       </div>
 
       {/* Linha de 4 Cards de Criação de Ferramentas (Webhook, Cliente, Integração MCP, Código) */}
