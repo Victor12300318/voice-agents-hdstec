@@ -288,7 +288,18 @@ func (s *Server) searchKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	out := map[string]any{"searchable": ix.Searchable, "chunks": len(ix.Chunks), "sections": len(ix.Sections)}
+	// Seções curtas ficam sempre no prompt e não passam pela busca.
+	inline := []string{}
+	for _, sec := range ix.Sections {
+		if sec.Inline {
+			title := sec.Doc
+			if sec.Title != "" {
+				title += " — " + sec.Title
+			}
+			inline = append(inline, title)
+		}
+	}
+	out := map[string]any{"searchable": ix.Searchable, "chunks": len(ix.Chunks), "sections": len(ix.Sections), "inline_sections": inline}
 	if ix.Searchable {
 		res := s.Runtime.Knowledge.Search(r.Context(), orgID, []string{kbID}, req.Query)
 		out["text"], out["hits"], out["omitted"], out["mode"], out["elapsed_ms"] = res.Text, res.Hits, res.Omitted, res.Mode, res.ElapsedMS

@@ -300,6 +300,8 @@ export type KnowledgeSearchResult = {
   searchable: boolean
   chunks: number
   sections: number
+  /** Seções curtas que ficam sempre no prompt e não passam pela busca. */
+  inline_sections?: string[]
   text?: string
   hits?: number
   omitted?: number

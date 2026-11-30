@@ -364,6 +364,12 @@ export default function KnowledgeBases() {
                       <pre className="text-xs font-mono text-zinc-800 whitespace-pre-wrap bg-zinc-50 border border-zinc-200 rounded-lg p-3 max-h-80 overflow-y-auto">
                         {searchResult.text}
                       </pre>
+                      {(searchResult.inline_sections?.length || 0) > 0 && (
+                        <p className="text-[11px] text-zinc-600">
+                          Fora da busca, porque são curtas e o agente já as lê inteiras no prompt:{' '}
+                          {searchResult.inline_sections!.join('; ')}.
+                        </p>
+                      )}
                       <p className="text-[11px] text-zinc-500">
                         A busca só é usada na chamada quando a opção de busca na base de conhecimento está ligada no
                         agente. Com ela desligada, a base entra inteira no prompt.

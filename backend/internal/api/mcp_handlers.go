@@ -82,7 +82,7 @@ var apiCatalog = []apiRoute{
 	{"PUT", "/api/knowledge-bases/{id}", "Atualiza base. Body: name, description."},
 	{"DELETE", "/api/knowledge-bases/{id}", "Apaga base e documentos."},
 	{"POST", "/api/knowledge-bases/{id}/documents", "Adiciona documento. Body: name e content (texto, até 200 KB), ou url para importar uma página, PDF ou DOCX público (name opcional). Arquivos locais vão como multipart (campo file), fora do MCP."},
-	{"POST", "/api/knowledge-bases/{id}/search", "Testa a busca da base como o agente faz na chamada. Body: query. Devolve searchable (false = base pequena, entra inteira no prompt), text, hits, omitted, mode."},
+	{"POST", "/api/knowledge-bases/{id}/search", "Testa a busca da base como o agente faz na chamada. Body: query. Devolve searchable (false = base pequena, entra inteira no prompt), text, hits, omitted, mode e inline_sections (seções curtas que ficam sempre no prompt, fora da busca)."},
 	{"DELETE", "/api/knowledge-bases/{id}/documents/{doc_id}", "Apaga documento."},
 
 	{"GET", "/api/conversations", "Lista conversas (chamadas). Query: agent_id, limit, offset, from e to (RFC3339, pelo início da conversa), include_test. Traz config_snapshot inteiro: use fields, ex. id,started_at,duration_ms,provider,model,status,ended_reason."},
