@@ -96,14 +96,19 @@ func TestMCPStreamableHTTPDiscoverAndCall(t *testing.T) {
 	tool := store.Tool{
 		Name: "MCPNac_Ativo",
 		Kind: "mcp",
+		OrganizationID: testOrg,
 		Config: store.WebhookConfig{
 			URL:       srv.URL + "/mcp/nac-ativo",
 			Transport: "SSE",
-		},
-		SecretHeaders: map[string]string{
-			"Authorization": "Bearer tok-123",
+			// A autenticação vem de uma conexão do workspace, resolvida antes de conectar.
+			APISchema: &store.ToolAPISchema{AuthConnection: testConn},
 		},
 		TimeoutMS: 5000,
+	}
+	creds := credsFixture()
+	creds.conns[testConn] = store.AuthConnection{ID: testConn, Name: "MCP", Kind: "bearer", Secret: "tok-123"}
+	if err := ResolveCredentials(context.Background(), creds, &tool); err != nil {
+		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

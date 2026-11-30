@@ -289,7 +289,22 @@ export type KnowledgeDocument = {
   knowledge_base_id: string
   name: string
   content: string
+  /** Arquivo ou URL de onde o texto foi importado; vazio para texto colado. */
+  source?: string
   created_at: string
+}
+
+/** Resultado de "Testar busca" em uma base de conhecimento. */
+export type KnowledgeSearchResult = {
+  /** false: a base é pequena e entra inteira no prompt, sem busca. */
+  searchable: boolean
+  chunks: number
+  sections: number
+  text?: string
+  hits?: number
+  omitted?: number
+  mode?: string
+  elapsed_ms?: number
 }
 
 export type AgentTransferRule = {

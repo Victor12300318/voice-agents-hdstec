@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/knowledge-bases/{id}", protected(s.updateKnowledgeBase))
 	mux.Handle("DELETE /api/knowledge-bases/{id}", protected(s.deleteKnowledgeBase))
 	mux.Handle("POST /api/knowledge-bases/{id}/documents", protected(s.addDocument))
+	mux.Handle("POST /api/knowledge-bases/{id}/search", protected(s.searchKnowledgeBase))
 	mux.Handle("DELETE /api/knowledge-bases/{id}/documents/{doc_id}", protected(s.deleteDocument))
 
 	// Dashboard e Histórico de Conversas

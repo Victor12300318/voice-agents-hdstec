@@ -23,7 +23,9 @@ type KnowledgeDocument struct {
 	KnowledgeBaseID string    `json:"knowledge_base_id"`
 	Name            string    `json:"name"`
 	Content         string    `json:"content"`
-	CreatedAt       time.Time `json:"created_at"`
+	// Source: arquivo ou URL de onde o texto foi importado; vazio para texto colado.
+	Source    string    `json:"source"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 const kbCols = `id, organization_id, name, description, created_at, updated_at`
@@ -100,20 +102,22 @@ func (s *Store) DeleteKnowledgeBase(ctx context.Context, orgID, id string) error
 	return nil
 }
 
-func (s *Store) CreateDocument(ctx context.Context, orgID, kbID, name, content string) (KnowledgeDocument, error) {
+func (s *Store) CreateDocument(ctx context.Context, orgID, kbID, name, content, source string) (KnowledgeDocument, error) {
 	var doc KnowledgeDocument
+	// A base precisa ser da Organization: sem isso o INSERT não acha linha e devolve ErrNotFound.
 	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO knowledge_documents (organization_id, knowledge_base_id, name, content)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, organization_id, knowledge_base_id, name, content, created_at`,
-		orgID, kbID, name, content).
-		Scan(&doc.ID, &doc.OrganizationID, &doc.KnowledgeBaseID, &doc.Name, &doc.Content, &doc.CreatedAt)
-	return doc, err
+		INSERT INTO knowledge_documents (organization_id, knowledge_base_id, name, content, source)
+		SELECT k.organization_id, k.id, $3, $4, $5 FROM knowledge_bases k
+		WHERE k.organization_id = $1 AND k.id = $2
+		RETURNING id, organization_id, knowledge_base_id, name, content, source, created_at`,
+		orgID, kbID, name, content, source).
+		Scan(&doc.ID, &doc.OrganizationID, &doc.KnowledgeBaseID, &doc.Name, &doc.Content, &doc.Source, &doc.CreatedAt)
+	return doc, notFound(err)
 }
 
 func (s *Store) ListDocuments(ctx context.Context, orgID, kbID string) ([]KnowledgeDocument, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id, organization_id, knowledge_base_id, name, content, created_at
+		SELECT id, organization_id, knowledge_base_id, name, content, source, created_at
 		FROM knowledge_documents
 		WHERE organization_id = $1 AND knowledge_base_id = $2
 		ORDER BY created_at ASC`, orgID, kbID)
@@ -124,7 +128,7 @@ func (s *Store) ListDocuments(ctx context.Context, orgID, kbID string) ([]Knowle
 	out := []KnowledgeDocument{}
 	for rows.Next() {
 		var doc KnowledgeDocument
-		if err := rows.Scan(&doc.ID, &doc.OrganizationID, &doc.KnowledgeBaseID, &doc.Name, &doc.Content, &doc.CreatedAt); err != nil {
+		if err := rows.Scan(&doc.ID, &doc.OrganizationID, &doc.KnowledgeBaseID, &doc.Name, &doc.Content, &doc.Source, &doc.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, doc)
