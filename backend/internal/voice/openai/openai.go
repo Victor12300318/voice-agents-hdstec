@@ -476,6 +476,10 @@ func renderPersonalityPacks(packs []string) string {
 	return sb.String()
 }
 
+// maxSpeakerPromptRunes: o GPT-Live aceita até 16.384 tokens em instructions; este teto deixa
+// folga para as regras que o código acrescenta. Antes era 4.000 e cortava prompts no meio.
+const maxSpeakerPromptRunes = 24000
+
 // buildLiveSpeakerInstructions constrói o prompt exclusivo do Speaker (modelo gpt-live-1),
 // seguindo o padrão Vapi: APENAS condução de fala, escuta, pausas e gatilhos de delegação,
 // SEM o conteúdo detalhado de procedimentos ou regras de ferramentas.
@@ -488,7 +492,7 @@ func buildLiveSpeakerInstructions(cfg voice.SessionConfig, firstMsg string) stri
 		}
 		speakerBase = extractSpeakerPersonaFromClassicPrompt(source, cfg.AgentName)
 	} else {
-		speakerBase = truncateUTF8Runes(speakerBase, 4000)
+		speakerBase = truncateUTF8Runes(speakerBase, maxSpeakerPromptRunes)
 	}
 
 	var sb strings.Builder
@@ -525,7 +529,10 @@ Regras de fala e condução (Português do Brasil):
 		}
 	}
 
-	if hasRealTools || len(cfg.SkillSummaries) > 0 {
+	// Quem escreveu a própria política de delegação no Speaker Prompt não recebe a genérica por
+	// cima: duas políticas diferentes no mesmo prompt deixam o modelo sem saber qual seguir.
+	ownPolicy := strings.Contains(strings.ToLower(speakerBase), "delegation policy")
+	if (hasRealTools || len(cfg.SkillSummaries) > 0) && !ownPolicy {
 		sb.WriteString("\nDelegation policy:\nBackend tools:\n")
 		for _, sk := range cfg.SkillSummaries {
 			desc := truncateUTF8Runes(strings.TrimSpace(sk.Description), 200)
@@ -780,6 +787,9 @@ type openAILiveSession struct {
 	overlapAt                int64
 	lastInterruptAt          atomic.Int64
 	lastDelegationAt         atomic.Int64
+	delegationStartAt        atomic.Int64
+	delegationFirstEventAt   atomic.Int64
+	lastCallerDeltaAt        atomic.Int64
 	agentSpeaking            atomic.Bool
 	silentTailSent           atomic.Int32
 	turnTimer                *time.Timer
@@ -1091,6 +1101,7 @@ func (s *openAILiveSession) dispatch(data []byte) {
 			// Um "ok", "uhum" ou "tá bom" do Caller enquanto o agente fala é só um sinal de que
 			// está ouvindo: não descarta o áudio já enviado, senão a fala do agente sai picotada.
 			nowMS := time.Now().UnixMilli()
+			s.lastCallerDeltaAt.Store(nowMS)
 			s.mu.Lock()
 			if nowMS-s.overlapAt > 1500 {
 				s.overlapText = ""
@@ -1120,7 +1131,15 @@ func (s *openAILiveSession) dispatch(data []byte) {
 		}
 
 	case "session.delegation.created":
-		s.lastDelegationAt.Store(time.Now().UnixMilli())
+		nowMS := time.Now().UnixMilli()
+		s.lastDelegationAt.Store(nowMS)
+		s.delegationStartAt.Store(nowMS)
+		s.delegationFirstEventAt.Store(0)
+		info := map[string]any{"kind": "delegation_started"}
+		if last := s.lastCallerDeltaAt.Load(); last > 0 {
+			info["since_caller_ms"] = nowMS - last
+		}
+		s.events <- voice.Event{Type: voice.EventProviderInfo, Info: info}
 
 	case "error":
 		var errEv struct {
@@ -1132,6 +1151,9 @@ func (s *openAILiveSession) dispatch(data []byte) {
 			} `json:"error"`
 		}
 		if json.Unmarshal(data, &errEv) == nil {
+			s.events <- voice.Event{Type: voice.EventProviderInfo, Info: map[string]any{
+				"kind": "provider_error", "code": errEv.Error.Code, "message": errEv.Error.Message, "param": errEv.Error.Param,
+			}}
 			// Se o modelo selecionado não suportar reasoning.effort, remove reasoning mantendo o modelo
 			if strings.Contains(errEv.Error.Param, "reasoning") {
 				_ = s.writeJSON(map[string]any{
@@ -1163,6 +1185,7 @@ func (s *openAILiveSession) dispatch(data []byte) {
 				}
 				s.mu.Unlock()
 				if nextModel != "" {
+					s.events <- voice.Event{Type: voice.EventProviderInfo, Info: map[string]any{"kind": "delegation_model_fallback", "model": nextModel}}
 					respPatch := map[string]any{
 						"model": nextModel,
 					}
@@ -1185,6 +1208,7 @@ func (s *openAILiveSession) dispatch(data []byte) {
 
 	case "response.event":
 		s.lastDelegationAt.Store(time.Now().UnixMilli())
+		s.delegationFirstEventAt.CompareAndSwap(0, time.Now().UnixMilli())
 		var env struct {
 			DelegationID string `json:"delegation_id"`
 			Event        struct {
@@ -1196,6 +1220,7 @@ func (s *openAILiveSession) dispatch(data []byte) {
 					Arguments string `json:"arguments"`
 				} `json:"item"`
 				Response struct {
+					Model string `json:"model"`
 					Usage struct {
 						TotalTokens       int64 `json:"total_tokens"`
 						InputTokens       int64 `json:"input_tokens"`
@@ -1212,6 +1237,15 @@ func (s *openAILiveSession) dispatch(data []byte) {
 			} `json:"event"`
 		}
 		if json.Unmarshal(data, &env) == nil {
+			if env.Event.Type == "response.completed" {
+				nowMS := time.Now().UnixMilli()
+				info := map[string]any{"kind": "delegation_completed", "model": env.Event.Response.Model}
+				if start := s.delegationStartAt.Load(); start > 0 {
+					info["elapsed_ms"] = nowMS - start
+					info["first_event_ms"] = s.delegationFirstEventAt.Load() - start
+				}
+				s.events <- voice.Event{Type: voice.EventProviderInfo, Info: info}
+			}
 			if env.Event.Type == "response.output_item.done" && env.Event.Item.Type == "function_call" {
 				var args map[string]any
 				_ = json.Unmarshal([]byte(env.Event.Item.Arguments), &args)

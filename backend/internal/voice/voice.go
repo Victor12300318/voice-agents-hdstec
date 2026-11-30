@@ -125,6 +125,8 @@ const (
 	EventClosed EventType = "closed"
 	// Métricas de tokens/uso de modelo retornadas pelo provider.
 	EventUsage EventType = "usage"
+	// Diagnóstico do provider (tempo de delegação, erro, troca de modelo); vai em Info.
+	EventProviderInfo EventType = "provider_info"
 )
 
 type Usage struct {
@@ -146,6 +148,7 @@ type Event struct {
 	CallIDs  []string
 	Err      error
 	Usage    *Usage
+	Info     map[string]any
 }
 
 type ToolCall struct {

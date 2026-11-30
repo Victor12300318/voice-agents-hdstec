@@ -1379,6 +1379,11 @@ func (rt *Runtime) RunSessionWithOptions(
 						recordEventAsync("usage", ev.Usage)
 					}
 
+				case voice.EventProviderInfo:
+					if ev.Info != nil {
+						recordEventAsync("provider_info", ev.Info)
+					}
+
 				case voice.EventTurnComplete:
 					rec.EndAgentTurn()
 					hadToolInTurn := turnHadToolCall
