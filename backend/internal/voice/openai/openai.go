@@ -529,10 +529,7 @@ Regras de fala e condução (Português do Brasil):
 		}
 	}
 
-	// Quem escreveu a própria política de delegação no Speaker Prompt não recebe a genérica por
-	// cima: duas políticas diferentes no mesmo prompt deixam o modelo sem saber qual seguir.
-	ownPolicy := strings.Contains(strings.ToLower(speakerBase), "delegation policy")
-	if (hasRealTools || len(cfg.SkillSummaries) > 0) && !ownPolicy {
+	if hasRealTools || len(cfg.SkillSummaries) > 0 {
 		sb.WriteString("\nDelegation policy:\nBackend tools:\n")
 		for _, sk := range cfg.SkillSummaries {
 			desc := truncateUTF8Runes(strings.TrimSpace(sk.Description), 200)
