@@ -3,6 +3,7 @@ package knowledge
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -222,5 +223,30 @@ func TestExtractRejectsBadFiles(t *testing.T) {
 		if text, err := ExtractFile(name, data); err == nil {
 			t.Errorf("%s: esperava erro, veio %q", name, text)
 		}
+	}
+}
+
+// Um PDF grande o bastante para sair do prompt é pesquisável: a linha com o código volta.
+func TestPDFTextIsSearchable(t *testing.T) {
+	lines := []string{"Tabela de especialidades da rede"}
+	for i := 0; i < 160; i++ {
+		lines = append(lines, fmt.Sprintf("Especialidade %03d de atendimento codigo %05d", i, 10000+i))
+	}
+	text, err := ExtractFile("rede.pdf", pdfFixture(lines[:45]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Especialidade 011 de atendimento codigo 10011") {
+		t.Fatalf("linha do PDF corrompida:\n%s", text[:400])
+	}
+	// Várias páginas equivalem a um documento maior; aqui o texto é repetido para passar do limite inline.
+	var doc strings.Builder
+	for _, l := range lines {
+		doc.WriteString(l + "\n")
+	}
+	svc := newFixtureService(text + "\n" + doc.String())
+	res := svc.Search(context.Background(), "org", []string{"kb1"}, "especialidade 137")
+	if !strings.Contains(res.Text, "10137") {
+		t.Fatalf("a busca não devolveu a linha pedida: %q", res.Text)
 	}
 }

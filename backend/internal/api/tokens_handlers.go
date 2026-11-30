@@ -94,7 +94,7 @@ func (s *Server) requirePanel(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.authenticate(r)
 		if !ok || a.viaToken {
-			writeError(w, http.StatusUnauthorized, "faça login no painel para gerenciar tokens")
+			writeError(w, http.StatusUnauthorized, "esta operação só pode ser feita pelo painel, com login")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithSession(r.Context(), a.sess)))

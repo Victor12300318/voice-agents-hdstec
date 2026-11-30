@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"voiceagent/internal/auth"
+	"voiceagent/internal/ids"
 	"voiceagent/internal/store"
 	"voiceagent/internal/tools"
 	"voiceagent/internal/voice"
@@ -249,12 +250,30 @@ func validateTool(p *toolPayload) []string {
 	return errs
 }
 
+// encodeToolRefs devolve com prefixo as referências a credenciais guardadas em config, que a
+// saída trata como dado livre e não reescreve. Com X-ID-Format: uuid elas ficam como estão.
+func encodeToolRefs(w http.ResponseWriter, cfg *store.WebhookConfig) {
+	if _, ok := w.(*idWriter); !ok || cfg.APISchema == nil {
+		return
+	}
+	if id, ok := cfg.APISchema.AuthConnection.(string); ok {
+		cfg.APISchema.AuthConnection = ids.Encode(ids.AuthConn, id)
+	}
+	for i := range cfg.APISchema.RequestHeaders {
+		h := &cfg.APISchema.RequestHeaders[i]
+		h.SecretID = ids.Encode(ids.Secret, h.SecretID)
+	}
+}
+
 func (s *Server) listTools(w http.ResponseWriter, r *http.Request) {
 	orgID := auth.FromContext(r.Context()).OrganizationID
 	list, err := s.Store.ListTools(r.Context(), orgID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	for i := range list {
+		encodeToolRefs(w, &list[i].Config)
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -292,6 +311,7 @@ func (s *Server) createTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created.SecretHeaders = nil
+	encodeToolRefs(w, &created.Config)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -308,6 +328,7 @@ func (s *Server) getTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.SecretHeaders = nil
+	encodeToolRefs(w, &t.Config)
 	writeJSON(w, http.StatusOK, t)
 }
 
@@ -409,6 +430,7 @@ func (s *Server) updateTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated.SecretHeaders = nil
+	encodeToolRefs(w, &updated.Config)
 	writeJSON(w, http.StatusOK, updated)
 }
 

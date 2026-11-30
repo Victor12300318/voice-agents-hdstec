@@ -62,7 +62,8 @@ func (s *Server) idBoundary(mux *http.ServeMux) http.Handler {
 		}
 		// Corpos que carregam credenciais não são reescritos: um valor secreto pode, por acaso,
 		// ter a forma de um ID com prefixo. Nessas rotas o ID vem só no caminho.
-		credentialBody := strings.HasPrefix(p, "/api/secrets") || strings.HasPrefix(p, "/api/auth-connections") || strings.HasPrefix(p, "/api/integrations/")
+		credentialBody := strings.HasPrefix(p, "/api/secrets") || strings.HasPrefix(p, "/api/auth-connections") ||
+			(r.Method == http.MethodPut && strings.HasPrefix(p, "/api/integrations/"))
 		if r.Body != nil && !credentialBody && strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
 			if err == nil {

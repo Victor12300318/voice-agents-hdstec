@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"voiceagent/internal/ids"
+	"voiceagent/internal/store"
 )
 
 const (
@@ -178,5 +179,43 @@ func TestIDBoundaryLeavesCredentialBodiesAlone(t *testing.T) {
 	s.idBoundary(mux).ServeHTTP(httptest.NewRecorder(), req)
 	if got != body {
 		t.Fatalf("corpo reescrito: %s", got)
+	}
+}
+
+// Só os corpos com credenciais ficam de fora: o reenvio ao Langfuse recebe conversation_id e
+// precisa dele traduzido.
+func TestIDBoundaryStillDecodesIntegrationActions(t *testing.T) {
+	conv := "11111111-2222-4333-8444-555555555555"
+	var got string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/integrations/langfuse/send", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+	})
+	s := &Server{}
+	req := httptest.NewRequest("POST", "/api/integrations/langfuse/send",
+		strings.NewReader(`{"conversation_id":"`+ids.Encode(ids.Conversation, conv)+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	s.idBoundary(mux).ServeHTTP(httptest.NewRecorder(), req)
+	if !strings.Contains(got, conv) {
+		t.Fatalf("conversation_id não foi traduzido: %s", got)
+	}
+}
+
+// As referências a credenciais ficam dentro de config, que a saída não reescreve; a resposta
+// da ferramenta as devolve com prefixo mesmo assim.
+func TestToolCredentialRefsAreEncoded(t *testing.T) {
+	cfg := store.WebhookConfig{APISchema: &store.ToolAPISchema{
+		AuthConnection: uVer,
+		RequestHeaders: []store.ToolHeaderSchema{{Type: "secret", Name: "X-K", SecretID: uProc}, {Type: "value", Name: "X-V", Value: "v"}},
+	}}
+	encodeToolRefs(&idWriter{}, &cfg)
+	if cfg.APISchema.AuthConnection != ids.Encode(ids.AuthConn, uVer) || cfg.APISchema.RequestHeaders[0].SecretID != ids.Encode(ids.Secret, uProc) {
+		t.Fatalf("referências sem prefixo: %+v", cfg.APISchema)
+	}
+	raw := store.WebhookConfig{APISchema: &store.ToolAPISchema{AuthConnection: uVer}}
+	encodeToolRefs(httptest.NewRecorder(), &raw) // X-ID-Format: uuid
+	if raw.APISchema.AuthConnection != uVer {
+		t.Fatalf("formato uuid deveria ficar como está: %v", raw.APISchema.AuthConnection)
 	}
 }
