@@ -102,7 +102,7 @@ export default function PhoneNumbersPage() {
 
   useEffect(() => {
     loadData()
-    api<SipInfo>('/api/telephony/sip')
+    api<SipInfo>('/api/phone-numbers/sip')
       .then(setSipInfo)
       .catch(() => setSipInfo({ enabled: false }))
   }, [])

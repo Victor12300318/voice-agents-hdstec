@@ -141,8 +141,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/phone-numbers/twilio/available", protected(s.listTwilioAvailableNumbers))
 	mux.Handle("PUT /api/phone-numbers/{id}", protected(s.updatePhoneNumber))
 	mux.Handle("DELETE /api/phone-numbers/{id}", protected(s.deletePhoneNumber))
-	mux.Handle("GET /api/telephony/sip", protected(s.sipInfo))
-	mux.Handle("POST /api/telephony/sip/resolve", protected(s.sipResolveSources))
+	mux.Handle("GET /api/phone-numbers/sip", protected(s.sipInfo))
+	mux.Handle("POST /api/phone-numbers/sip/resolve", protected(s.sipResolveSources))
 
 	// Telefonia SIP (Jambonz Ingress)
 	mux.HandleFunc("POST /api/telephony/jambonz/webhook", s.handleJambonzWebhook)

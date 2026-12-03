@@ -66,7 +66,7 @@ export default function SipTrunkFields({
     setCheckErr('')
     setResolved(null)
     try {
-      const out = await api<SipSourceResolution[]>('/api/telephony/sip/resolve', {
+      const out = await api<SipSourceResolution[]>('/api/phone-numbers/sip/resolve', {
         method: 'POST',
         body: JSON.stringify({ sources: splitSources(value.sources) }),
       })
