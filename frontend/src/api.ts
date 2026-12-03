@@ -601,10 +601,14 @@ export type PhoneNumber = {
   agent_id: string
   agent_name?: string
   direction: string
-  provider?: 'jambonz' | 'twilio' | string
+  provider?: 'jambonz' | 'twilio' | 'sip' | string
   twilio_account_sid?: string
   twilio_phone_sid?: string
   has_twilio_auth?: boolean
+  sip_allowed_sources?: string[]
+  sip_username?: string
+  has_sip_password?: boolean
+  sip_last_rejection?: { at: string; ip: string; reason: string }
   active: boolean
   created_at: string
   updated_at: string
@@ -619,7 +623,19 @@ export type PhoneNumberUpdatePayload = {
   twilio_auth_token?: string
   twilio_phone_sid?: string
   active?: boolean
+  sip_allowed_sources?: string[]
+  sip_username?: string
+  sip_password?: string
 }
+
+export type SipInfo = {
+  enabled: boolean
+  host?: string
+  ip?: string
+  port?: number
+}
+
+export type SipSourceResolution = { source: string; ips: string[]; error?: string }
 
 export type TwilioAvailableNumber = {
   sid: string

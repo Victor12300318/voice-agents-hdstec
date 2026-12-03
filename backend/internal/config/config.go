@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +30,12 @@ type Config struct {
 	OpenRouterModel   string
 	TypeSafeAPIKey    string
 	AnalysisModel     string
+	// SIP direto: só liga quando SIP_PUBLIC_IP está definido.
+	SIPPublicIP   string
+	SIPPublicHost string
+	SIPListenAddr string
+	SIPRTPPortMin int
+	SIPRTPPortMax int
 }
 
 func Load() (Config, error) {
@@ -55,6 +62,11 @@ func Load() (Config, error) {
 		OpenRouterModel:   env("OPENROUTER_MODEL", "typesafe/jev-router"),
 		TypeSafeAPIKey:    os.Getenv("TYPESAFE_API_KEY"),
 		AnalysisModel:     env("ANALYSIS_MODEL", "gemini-flash-lite-latest"),
+		SIPPublicIP:       strings.TrimSpace(os.Getenv("SIP_PUBLIC_IP")),
+		SIPPublicHost:     strings.TrimSpace(os.Getenv("SIP_PUBLIC_HOST")),
+		SIPListenAddr:     env("SIP_LISTEN_ADDR", ":5060"),
+		SIPRTPPortMin:     envInt("SIP_RTP_PORT_MIN", 20000),
+		SIPRTPPortMax:     envInt("SIP_RTP_PORT_MAX", 20199),
 	}
 	if c.DatabaseURL == "" {
 		return c, fmt.Errorf("DATABASE_URL é obrigatório")
@@ -63,6 +75,13 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("REDIS_URL é obrigatório")
 	}
 	return c, nil
+}
+
+func envInt(key string, def int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key))); err == nil && n > 0 {
+		return n
+	}
+	return def
 }
 
 func env(key, def string) string {

@@ -24,7 +24,9 @@ import {
   type PhoneNumberUpdatePayload,
   type Agent,
   type TwilioAvailableNumber,
+  type SipInfo,
 } from '../api'
+import SipTrunkFields, { SipAddress, emptySipTrunk, splitSources, type SipTrunkValue } from '../components/SipTrunkFields'
 import Modal from '../components/Modal'
 import Sheet from '../components/Sheet'
 import Button from '../components/Button'
@@ -50,7 +52,12 @@ export default function PhoneNumbersPage() {
 
   // Modal de importação / vínculo de novo número
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [provider, setProvider] = useState<'twilio' | 'jambonz'>('twilio')
+  const [provider, setProvider] = useState<'twilio' | 'jambonz' | 'sip'>('twilio')
+  const [sipInfo, setSipInfo] = useState<SipInfo | null>(null)
+  const [sipTrunk, setSipTrunk] = useState<SipTrunkValue>(emptySipTrunk)
+  // Edição do tronco SIP no painel de detalhes
+  const [sheetSip, setSheetSip] = useState<SipTrunkValue>(emptySipTrunk)
+  const [savingSip, setSavingSip] = useState(false)
   const [e164, setE164] = useState('')
   const [label, setLabel] = useState('')
   const [agentId, setAgentId] = useState('')
@@ -95,7 +102,49 @@ export default function PhoneNumbersPage() {
 
   useEffect(() => {
     loadData()
+    api<SipInfo>('/api/telephony/sip')
+      .then(setSipInfo)
+      .catch(() => setSipInfo({ enabled: false }))
   }, [])
+
+  // Ao abrir os detalhes de um número SIP, carrega as origens salvas no formulário.
+  useEffect(() => {
+    const phone = numbers.find((n) => n.id === selectedPhoneId)
+    setSheetSip({
+      sources: (phone?.sip_allowed_sources || []).join('\n'),
+      username: phone?.sip_username || '',
+      password: '',
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPhoneId])
+
+  const handleSaveSip = async (phoneId: string) => {
+    setSavingSip(true)
+    setSheetFeedback(null)
+    try {
+      const payload: PhoneNumberUpdatePayload = {
+        sip_allowed_sources: splitSources(sheetSip.sources),
+        sip_username: sheetSip.username.trim(),
+        sip_password: sheetSip.password,
+      }
+      const updated = await api<PhoneNumber>(`/api/phone-numbers/${phoneId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      })
+      haptic(8)
+      setNumbers((prev) => prev.map((item) => (item.id === phoneId ? updated : item)))
+      setSheetSip({
+        sources: (updated.sip_allowed_sources || []).join('\n'),
+        username: updated.sip_username || '',
+        password: '',
+      })
+      setSheetFeedback({ type: 'saved', message: 'Tronco SIP salvo.' })
+    } catch (err) {
+      setSheetFeedback({ type: 'error', message: (err as Error).message || 'Falha ao salvar o tronco SIP.' })
+    } finally {
+      setSavingSip(false)
+    }
+  }
 
   // Fecha menus (...) ao clicar fora
   useEffect(() => {
@@ -169,9 +218,13 @@ export default function PhoneNumbersPage() {
             provider === 'twilio' && autoConfigureWebhook && twilioPhoneSid
               ? twilioWebhookUrl
               : '',
+          sip_allowed_sources: provider === 'sip' ? splitSources(sipTrunk.sources) : [],
+          sip_username: provider === 'sip' ? sipTrunk.username.trim() : '',
+          sip_password: provider === 'sip' ? sipTrunk.password : '',
         }),
       })
       haptic(10)
+      setSipTrunk(emptySipTrunk)
       setE164('')
       setLabel('')
       setAgentId('')
@@ -241,7 +294,7 @@ export default function PhoneNumbersPage() {
             Telefonia
           </h1>
           <p className="text-sm text-zinc-500 mt-1">
-            Conecte números da Twilio (Media Streams) ou Trunks SIP via Jambonz diretamente aos seus agentes de voz.
+Conecte números da Twilio ou o PBX do seu cliente por tronco SIP direto aos seus agentes de voz.
           </p>
         </div>
 
@@ -289,22 +342,25 @@ export default function PhoneNumbersPage() {
             <Radio className="w-4 h-4" />
           </div>
           <div className="flex-1 min-w-0 space-y-1.5">
-            <span className="font-semibold text-blue-950 block">Trunk SIP & Jambonz SBC</span>
+            <span className="font-semibold text-blue-950 block">Tronco SIP direto</span>
             <p className="text-blue-800 leading-relaxed">
-              Receba chamadas de qualquer operadora SIP (Vivo, Claro, Twilio Elastic SIP, Zenvia) através do media server Jambonz.
+              O PBX do cliente envia as chamadas direto para a plataforma. Você libera o PBX pelo domínio, IP ou
+              usuário e senha em cada número.
             </p>
             <div className="flex items-center gap-1.5 pt-1">
               <code className="px-2 py-1 bg-white/90 border border-blue-200 rounded font-mono text-[11px] text-blue-900 truncate flex-1">
-                POST /api/telephony/jambonz/webhook
+                {sipInfo?.enabled ? `${sipInfo.host}:${sipInfo.port} (UDP/TCP)` : 'Ainda não ativado neste servidor'}
               </code>
-              <button
-                type="button"
-                onClick={() => copyToClipboard(jambonzWebhookUrl, 'jambonz-card')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium text-[11px] transition-colors flex-shrink-0"
-              >
-                <Copy className="w-3 h-3" />
-                {copiedWebhook === 'jambonz-card' ? 'Copiado!' : 'Copiar URL'}
-              </button>
+              {sipInfo?.enabled && (
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(`${sipInfo.host}:${sipInfo.port}`, 'sip-card')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-medium text-[11px] transition-colors flex-shrink-0"
+                >
+                  <Copy className="w-3 h-3" />
+                  {copiedWebhook === 'sip-card' ? 'Copiado!' : 'Copiar'}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -385,7 +441,7 @@ export default function PhoneNumbersPage() {
                   </td>
                   <td className="px-6 py-4">
                     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-700 text-xs font-medium">
-                      {isTwilio ? 'Twilio' : 'SIP Trunk'}
+                      {isTwilio ? 'Twilio' : n.provider === 'sip' ? 'SIP direto' : 'SIP (Jambonz)'}
                     </span>
                   </td>
                   <td
@@ -446,7 +502,7 @@ export default function PhoneNumbersPage() {
             {filtered.length === 0 && !loading && (
               <tr>
                 <td colSpan={5} className="px-6 py-12 text-center text-xs text-zinc-400">
-                  Nenhum número telefônico configurado. Clique em "+ Adicionar número" para vincular seu número da Twilio ou SIP.
+                  Nenhum número telefônico configurado. Clique em "+ Adicionar número" para vincular um número da Twilio ou um tronco SIP.
                 </td>
               </tr>
             )}
@@ -653,6 +709,39 @@ export default function PhoneNumbersPage() {
                     </div>
                   )}
               </div>
+
+              {selectedPhone.provider === 'sip' && (
+                <div className="p-5 bg-zinc-50/70 border border-zinc-200/80 rounded-2xl space-y-4">
+                  <div className="space-y-1">
+                    <span className="block text-sm font-semibold text-zinc-900">Tronco SIP</span>
+                    <p className="text-xs text-zinc-500 leading-relaxed">
+                      De onde este número aceita chamadas e para onde o PBX deve enviá-las.
+                    </p>
+                  </div>
+                  <SipAddress info={sipInfo} number={selectedPhone.e164} />
+                  {selectedPhone.sip_last_rejection && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-xs text-amber-900">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                      <span>
+                        Última chamada recusada: {selectedPhone.sip_last_rejection.reason}. Veio do IP{' '}
+                        <code className="font-mono">{selectedPhone.sip_last_rejection.ip}</code> em{' '}
+                        {new Date(selectedPhone.sip_last_rejection.at).toLocaleString('pt-BR')}.
+                      </span>
+                    </div>
+                  )}
+                  <SipTrunkFields
+                    value={sheetSip}
+                    onChange={setSheetSip}
+                    hasPassword={Boolean(selectedPhone.has_sip_password)}
+                  />
+                  <div className="flex justify-end">
+                    <Button type="button" disabled={savingSip} onClick={() => handleSaveSip(selectedPhone.id)}>
+                      <Check className="w-4 h-4" />
+                      {savingSip ? 'Salvando…' : 'Salvar tronco'}
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -669,7 +758,7 @@ export default function PhoneNumbersPage() {
           </div>
 
           {/* Seletor de Provedor (Twilio vs SIP/Jambonz) */}
-          <div className="grid grid-cols-2 gap-2 p-1 bg-zinc-100 rounded-xl mb-5">
+          <div className="grid grid-cols-3 gap-2 p-1 bg-zinc-100 rounded-xl mb-5">
             <button
               type="button"
               onClick={() => setProvider('twilio')}
@@ -680,19 +769,31 @@ export default function PhoneNumbersPage() {
               }`}
             >
               <span className="w-2 h-2 rounded-full bg-rose-600" />
-              Twilio (Nativo)
+              Twilio
+            </button>
+            <button
+              type="button"
+              onClick={() => setProvider('sip')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
+                provider === 'sip'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-blue-600" />
+              SIP direto
             </button>
             <button
               type="button"
               onClick={() => setProvider('jambonz')}
               className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
                 provider === 'jambonz'
-                  ? 'bg-white text-blue-700 shadow-xs'
+                  ? 'bg-white text-zinc-900 shadow-xs'
                   : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-blue-600" />
-              SIP Trunk (Jambonz)
+              <span className="w-2 h-2 rounded-full bg-zinc-500" />
+              Jambonz
             </button>
           </div>
 
@@ -812,7 +913,7 @@ export default function PhoneNumbersPage() {
 
             <div>
               <label className="block text-xs font-semibold text-zinc-700 uppercase tracking-wider mb-1">
-                Número em formato E.164
+                {provider === 'sip' ? 'Número ou ramal que o PBX vai discar' : 'Número em formato E.164'}
               </label>
               <input
                 type="text"
@@ -885,6 +986,22 @@ export default function PhoneNumbersPage() {
                 <option value="both">Entrada e Saída (Bidirecional)</option>
               </select>
             </div>
+
+            {provider === 'sip' && (
+              <>
+                <SipTrunkFields value={sipTrunk} onChange={setSipTrunk} />
+                <SipAddress info={sipInfo} number={e164} />
+              </>
+            )}
+
+            {provider === 'jambonz' && (
+              <div className="p-3 bg-zinc-50 border border-zinc-200 rounded-lg text-[11px] text-zinc-700 space-y-1">
+                <span className="font-semibold block">Aplicação no Jambonz (calling webhook):</span>
+                <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-zinc-200 break-all">
+                  {jambonzWebhookUrl}
+                </code>
+              </div>
+            )}
 
             {provider === 'twilio' && (
               <div className="p-3 bg-rose-50/70 border border-rose-200/70 rounded-lg text-[11px] text-rose-900 space-y-1">

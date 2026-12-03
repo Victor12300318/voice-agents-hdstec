@@ -20,6 +20,9 @@ type createPhoneNumberRequest struct {
 	TwilioAuthToken     string `json:"twilio_auth_token"`
 	TwilioPhoneSid      string `json:"twilio_phone_sid"`
 	ConfigureWebhookURL string `json:"configure_webhook_url"`
+	SIPAllowedSources   []string `json:"sip_allowed_sources"`
+	SIPUsername         string   `json:"sip_username"`
+	SIPPassword         string   `json:"sip_password"`
 }
 
 type updatePhoneNumberRequest struct {
@@ -31,6 +34,9 @@ type updatePhoneNumberRequest struct {
 	TwilioAuthToken  *string `json:"twilio_auth_token"`
 	TwilioPhoneSid   *string `json:"twilio_phone_sid"`
 	Active           *bool   `json:"active"`
+	SIPAllowedSources *[]string `json:"sip_allowed_sources"`
+	SIPUsername       *string   `json:"sip_username"`
+	SIPPassword       *string   `json:"sip_password"`
 }
 
 type twilioAvailableRequest struct {
@@ -45,10 +51,11 @@ func (s *Server) listPhoneNumbers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if list == nil {
-		list = []store.PhoneNumberWithAgent{}
+	views := make([]phoneNumberView, 0, len(list))
+	for _, p := range list {
+		views = append(views, s.phoneView(p))
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, views)
 }
 
 func (s *Server) listTwilioAvailableNumbers(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +114,17 @@ func (s *Server) createPhoneNumber(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.Provider == "sip" {
+		sources, err := validateSIPTrunk(req.SIPAllowedSources, req.SIPUsername, req.SIPPassword != "")
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		req.SIPAllowedSources = sources
+	} else {
+		req.SIPAllowedSources, req.SIPUsername, req.SIPPassword = nil, "", ""
+	}
+
 	created, err := s.Store.CreatePhoneNumber(r.Context(), orgID, store.CreatePhoneNumberParams{
 		E164:             req.E164,
 		Label:            req.Label,
@@ -116,13 +134,16 @@ func (s *Server) createPhoneNumber(w http.ResponseWriter, r *http.Request) {
 		TwilioAccountSid: req.TwilioAccountSid,
 		TwilioAuthToken:  req.TwilioAuthToken,
 		TwilioPhoneSid:   req.TwilioPhoneSid,
+		SIPAllowedSources: req.SIPAllowedSources,
+		SIPUsername:       req.SIPUsername,
+		SIPPassword:       req.SIPPassword,
 	})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, s.phoneView(created))
 }
 
 func (s *Server) updatePhoneNumber(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +177,27 @@ func (s *Server) updatePhoneNumber(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	provider := prev.Provider
+	if req.Provider != nil && strings.TrimSpace(*req.Provider) != "" {
+		provider = strings.TrimSpace(*req.Provider)
+	}
+	if provider == "sip" && (req.SIPAllowedSources != nil || req.SIPUsername != nil || req.SIPPassword != nil || prev.Provider != "sip") {
+		sources, username := prev.SIPAllowedSources, prev.SIPUsername
+		if req.SIPAllowedSources != nil {
+			sources = *req.SIPAllowedSources
+		}
+		if req.SIPUsername != nil {
+			username = *req.SIPUsername
+		}
+		hasPassword := (req.SIPPassword != nil && *req.SIPPassword != "") || (prev.HasSIPPassword && strings.TrimSpace(username) != "")
+		clean, err := validateSIPTrunk(sources, username, hasPassword)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		req.SIPAllowedSources = &clean
+	}
+
 	updated, err := s.Store.UpdatePhoneNumber(r.Context(), orgID, id, store.UpdatePhoneNumberParams{
 		Label:            req.Label,
 		AgentID:          req.AgentID,
@@ -165,6 +207,9 @@ func (s *Server) updatePhoneNumber(w http.ResponseWriter, r *http.Request) {
 		TwilioAuthToken:  req.TwilioAuthToken,
 		TwilioPhoneSid:   req.TwilioPhoneSid,
 		Active:           req.Active,
+		SIPAllowedSources: req.SIPAllowedSources,
+		SIPUsername:       req.SIPUsername,
+		SIPPassword:       req.SIPPassword,
 	})
 	if err != nil {
 		s.notFoundOr(w, r, err)
@@ -180,7 +225,7 @@ func (s *Server) updatePhoneNumber(w http.ResponseWriter, r *http.Request) {
 		"new_agent_id", updated.AgentID,
 	)
 
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.phoneView(updated))
 }
 
 func (s *Server) deletePhoneNumber(w http.ResponseWriter, r *http.Request) {

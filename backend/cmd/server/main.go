@@ -23,6 +23,7 @@ import (
 	"voiceagent/internal/runtime"
 	"voiceagent/internal/storage"
 	"voiceagent/internal/store"
+	"voiceagent/internal/telephony/sipserver"
 	"voiceagent/internal/voice"
 	"voiceagent/internal/voice/gemini"
 	"voiceagent/internal/voice/openai"
@@ -171,6 +172,20 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		JambonzAPIKey:     cfg.JambonzAPIKey,
 		JambonzAccountSid: cfg.JambonzAccountSid,
 		PublicWSURL:       cfg.PublicWSURL,
+	}
+	if cfg.SIPPublicIP != "" {
+		sipSrv, sipErr := sipserver.New(sipserver.Config{
+			ListenAddr: cfg.SIPListenAddr, PublicIP: cfg.SIPPublicIP,
+			RTPPortMin: cfg.SIPRTPPortMin, RTPPortMax: cfg.SIPRTPPortMax,
+		}, srv, log)
+		if sipErr != nil {
+			// Configuração SIP errada não pode derrubar o painel nem as chamadas da Twilio.
+			log.Error("sip_disabled", "error", sipErr)
+		} else {
+			srv.SIP = sipSrv
+			srv.SIPPublicHost = cfg.SIPPublicHost
+			sipSrv.Start(ctx)
+		}
 	}
 	httpSrv := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 

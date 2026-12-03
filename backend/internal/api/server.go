@@ -13,6 +13,7 @@ import (
 	"voiceagent/internal/runtime"
 	"voiceagent/internal/storage"
 	"voiceagent/internal/store"
+	"voiceagent/internal/telephony/sipserver"
 	"voiceagent/internal/voice"
 )
 
@@ -28,6 +29,9 @@ type Server struct {
 	JambonzAPIURL     string
 	JambonzAPIKey     string
 	JambonzAccountSid string
+	// SIP é o servidor de tronco SIP direto; nil quando SIP_PUBLIC_IP não está configurado.
+	SIP           *sipserver.Server
+	SIPPublicHost string
 	PublicWSURL       string
 	// TokenLookup substitui a consulta de tokens de API nos testes.
 	TokenLookup func(ctx context.Context, value string) (store.APIToken, error)
@@ -137,6 +141,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/phone-numbers/twilio/available", protected(s.listTwilioAvailableNumbers))
 	mux.Handle("PUT /api/phone-numbers/{id}", protected(s.updatePhoneNumber))
 	mux.Handle("DELETE /api/phone-numbers/{id}", protected(s.deletePhoneNumber))
+	mux.Handle("GET /api/telephony/sip", protected(s.sipInfo))
+	mux.Handle("POST /api/telephony/sip/resolve", protected(s.sipResolveSources))
 
 	// Telefonia SIP (Jambonz Ingress)
 	mux.HandleFunc("POST /api/telephony/jambonz/webhook", s.handleJambonzWebhook)
