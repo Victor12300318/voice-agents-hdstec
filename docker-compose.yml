@@ -49,9 +49,9 @@ services:
       JAMBONZ_API_KEY: ${JAMBONZ_API_KEY:-}
       JAMBONZ_ACCOUNT_SID: ${JAMBONZ_ACCOUNT_SID:-}
       PUBLIC_WS_URL: ${PUBLIC_WS_URL:-}
-      # SIP direto: desligado enquanto SIP_PUBLIC_IP estiver vazio. Ligar exige também publicar
-      # as portas 5060 (UDP e TCP) e a faixa de áudio RTP (UDP) neste serviço.
-      SIP_PUBLIC_IP: ${SIP_PUBLIC_IP:-}
+      # SIP direto: SIP_PUBLIC_IP é o IP público do servidor, anunciado ao PBX. Vazio desliga o SIP.
+      # As portas publicadas abaixo (5060 e a faixa RTP) precisam estar abertas no firewall.
+      SIP_PUBLIC_IP: ${SIP_PUBLIC_IP:-31.97.251.104}
       SIP_PUBLIC_HOST: ${SIP_PUBLIC_HOST:-}
       SIP_LISTEN_ADDR: ${SIP_LISTEN_ADDR:-:5060}
       SIP_RTP_PORT_MIN: ${SIP_RTP_PORT_MIN:-20000}
@@ -59,6 +59,10 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-typesafe/jev-router}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+    ports:
+      - "5060:5060/udp"
+      - "5060:5060/tcp"
+      - "20000-20199:20000-20199/udp"
     volumes:
       - minio-data:/data/recordings
     depends_on:
