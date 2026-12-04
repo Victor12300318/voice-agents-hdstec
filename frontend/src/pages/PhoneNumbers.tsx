@@ -27,6 +27,7 @@ import {
   type SipInfo,
 } from '../api'
 import SipTrunkFields, { SipAddress, emptySipTrunk, splitSources, type SipTrunkValue } from '../components/SipTrunkFields'
+import SipDiagnostics from '../components/SipDiagnostics'
 import Modal from '../components/Modal'
 import Sheet from '../components/Sheet'
 import Button from '../components/Button'
@@ -365,6 +366,8 @@ Conecte números da Twilio ou o PBX do seu cliente por tronco SIP direto aos seu
           </div>
         </div>
       </div>
+
+      {sipInfo?.enabled && <SipDiagnostics />}
 
       {errorMsg && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-xs">{errorMsg}</div>

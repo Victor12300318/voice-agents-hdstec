@@ -635,7 +635,23 @@ export type SipInfo = {
   port?: number
 }
 
-export type SipSourceResolution = { source: string; ips: string[]; error?: string }
+export type SipEvent = {
+  at: string
+  kind: string
+  level: 'info' | 'warn'
+  source_ip?: string
+  transport?: string
+  dialed?: string
+  from?: string
+  user_agent?: string
+  call_id?: string
+  phone_id?: string
+  number?: string
+  status?: number
+  detail?: string
+}
+
+export type SipSourceResolution ={ source: string; ips: string[]; error?: string }
 
 export type TwilioAvailableNumber = {
   sid: string

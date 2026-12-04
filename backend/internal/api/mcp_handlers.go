@@ -96,6 +96,7 @@ var apiCatalog = []apiRoute{
 	{"PUT", "/api/phone-numbers/{id}", "Atualiza número (agente, rótulo, ativo; em tronco SIP: sip_allowed_sources, sip_username, sip_password)."},
 	{"GET", "/api/phone-numbers/sip", "Se o SIP direto está ligado e para onde o PBX envia as chamadas."},
 	{"POST", "/api/phone-numbers/sip/resolve", "IPs para os quais cada origem (domínio do PBX) aponta agora. Corpo: {sources: []}."},
+	{"GET", "/api/phone-numbers/sip/events", "Histórico recente de sinalização SIP (INVITE, recusas, ACK, áudio RTP, encerramento), do mais novo para o mais antigo. Em memória."},
 	{"DELETE", "/api/phone-numbers/{id}", "Remove número."},
 }
 

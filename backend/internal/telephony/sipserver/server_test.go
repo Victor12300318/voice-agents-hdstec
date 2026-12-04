@@ -204,8 +204,8 @@ func (p *pbx) exchange(answer []byte, pt byte) (frames int, nonSilent bool) {
 
 // Chamada completa: PBX liberado pelo domínio, áudio nos dois sentidos e desligamento pelo PBX.
 func TestInboundCallByDomain(t *testing.T) {
-	app := &fakeApp{numbers: []Number{{ID: "n1", E164: "+551140001234", AllowedSources: []string{"pbx.cliente.com.br"}}}}
-	_, p := setup(t, app)
+	app := &fakeApp{numbers: []Number{{ID: "n1", OrgID: "org1", E164: "+551140001234", AllowedSources: []string{"pbx.cliente.com.br"}}}}
+	srv, p := setup(t, app)
 
 	sess, err := p.invite("551140001234", "0 8", sipgo.AnswerOptions{})
 	if err != nil {
@@ -239,6 +239,56 @@ func TestInboundCallByDomain(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("o agente não soube que o PBX desligou")
 	}
+
+	// O diagnóstico conta a vida inteira da chamada, e só para a organização dona do número.
+	want := []string{"invite_received", "call_answered", "ack_received", "rtp_started", "call_ended"}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		kinds := map[string]Event{}
+		for _, e := range srv.Events(context.Background(), "org1", nil) {
+			kinds[e.Kind] = e
+		}
+		missing := ""
+		for _, k := range want {
+			if _, ok := kinds[k]; !ok {
+				missing = k
+			}
+		}
+		if missing == "" {
+			if end := kinds["call_ended"]; !strings.Contains(end.Detail, "o PBX desligou") || end.Number != "+551140001234" {
+				t.Errorf("fim da chamada = %+v", end)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("evento %q não apareceu no diagnóstico: %+v", missing, kinds)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := len(srv.Events(context.Background(), "outra-org", nil)); n != 0 {
+		t.Errorf("outra organização enxergou %d eventos", n)
+	}
+
+	// Número que não existe: aparece só para quem liberou a origem, e uma vez por IP a cada 10 s.
+	for i := 0; i < 3; i++ {
+		if _, err := p.invite("999", "0", sipgo.AnswerOptions{}); err == nil {
+			t.Fatal("número desconhecido deveria ser recusado")
+		}
+	}
+	unknown := 0
+	for _, e := range srv.Events(context.Background(), "org1", []string{"pbx.cliente.com.br"}) {
+		if e.Kind == "invite_unknown_number" && e.Dialed == "999" && e.Status == 404 {
+			unknown++
+		}
+	}
+	if unknown != 1 {
+		t.Errorf("número desconhecido apareceu %d vezes no diagnóstico", unknown)
+	}
+	for _, e := range srv.Events(context.Background(), "org1", []string{"10.1.1.1"}) {
+		if e.Kind == "invite_unknown_number" {
+			t.Error("evento de origem não liberada vazou para a organização")
+		}
+	}
 }
 
 func TestRejectsUnknownSourceAndNumber(t *testing.T) {
@@ -262,7 +312,7 @@ func TestRejectsUnknownSourceAndNumber(t *testing.T) {
 	if app.tr != nil {
 		t.Fatal("nenhuma sessão de agente deveria ter começado")
 	}
-	if r, ok := srv.LastRejection("n1"); !ok || r.IP != "127.0.0.1" || r.Reason != "origem não liberada" {
+	if r, ok := srv.LastRejection("n1"); !ok || r.IP != "127.0.0.1" || !strings.HasPrefix(r.Reason, "origem não liberada") {
 		t.Errorf("recusa registrada = %+v", r)
 	}
 }
@@ -275,7 +325,7 @@ func TestDigestALawAndAgentHangup(t *testing.T) {
 	if _, err := p.invite("2209", "8", sipgo.AnswerOptions{Username: "tronco", Password: "errada"}); err == nil {
 		t.Fatal("senha errada deveria ser recusada")
 	}
-	if r, _ := srv.LastRejection("n1"); r.Reason != "usuário ou senha incorretos" {
+	if r, _ := srv.LastRejection("n1"); !strings.HasPrefix(r.Reason, "usuário ou senha incorretos") {
 		t.Errorf("recusa registrada = %+v", r)
 	}
 	sess, err := p.invite("+2209", "8", sipgo.AnswerOptions{Username: "tronco", Password: "s3nha"})

@@ -143,6 +143,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/phone-numbers/{id}", protected(s.deletePhoneNumber))
 	mux.Handle("GET /api/phone-numbers/sip", protected(s.sipInfo))
 	mux.Handle("POST /api/phone-numbers/sip/resolve", protected(s.sipResolveSources))
+	mux.Handle("GET /api/phone-numbers/sip/events", protected(s.sipEvents))
 
 	// Telefonia SIP (Jambonz Ingress)
 	mux.HandleFunc("POST /api/telephony/jambonz/webhook", s.handleJambonzWebhook)

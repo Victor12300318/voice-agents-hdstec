@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"voiceagent/internal/auth"
 	"voiceagent/internal/runtime"
 	"voiceagent/internal/store"
 	"voiceagent/internal/telephony/sipserver"
@@ -124,6 +125,28 @@ func (s *Server) sipResolveSources(w http.ResponseWriter, r *http.Request) {
 		resolver = s.SIP.Resolver
 	}
 	writeJSON(w, http.StatusOK, resolver.Describe(r.Context(), clean))
+}
+
+// sipEvents devolve o histórico recente de sinalização SIP da organização, para diagnosticar um
+// tronco que não conecta. Fica em memória: zera quando o servidor reinicia.
+func (s *Server) sipEvents(w http.ResponseWriter, r *http.Request) {
+	if s.SIP == nil {
+		writeJSON(w, http.StatusOK, []sipserver.Event{})
+		return
+	}
+	orgID := auth.FromContext(r.Context()).OrganizationID
+	phones, err := s.Store.ListPhoneNumbers(r.Context(), orgID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list phone numbers")
+		return
+	}
+	var sources []string
+	for _, p := range phones {
+		if p.Provider == "sip" {
+			sources = append(sources, p.SIPAllowedSources...)
+		}
+	}
+	writeJSON(w, http.StatusOK, s.SIP.Events(r.Context(), orgID, sources))
 }
 
 // sipRejection anexa à resposta de um número a última chamada SIP recusada, para diagnóstico.

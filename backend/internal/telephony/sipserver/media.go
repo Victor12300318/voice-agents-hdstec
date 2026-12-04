@@ -61,12 +61,18 @@ type media struct {
 	paused atomic.Bool
 
 	lastRecv atomic.Int64
+
+	// Diagnóstico: pacotes de áudio recebidos e enviados, pacotes com outro payload, e de onde
+	// veio o primeiro pacote.
+	recv, sent, otherPT atomic.Int64
+	first               chan *net.UDPAddr
 }
 
 func newMedia(conn *net.UDPConn, port int, o offer) *media {
 	m := &media{
 		conn: conn, port: port, pt: o.pt,
 		in: make(chan []byte, 256), idle: make(chan struct{}), done: make(chan struct{}),
+		first: make(chan *net.UDPAddr, 1),
 	}
 	m.remote.Store(o.addr)
 	m.paused.Store(o.hold)
@@ -110,7 +116,11 @@ func (m *media) readLoop() {
 			continue
 		}
 		if buf[1]&0x7F != m.pt {
+			m.otherPT.Add(1)
 			continue // DTMF (telephone-event) e outros payloads não vão para o modelo
+		}
+		if m.recv.Add(1) == 1 {
+			m.first <- src
 		}
 		// RTP simétrico: responde para de onde o áudio realmente chega (PBX atrás de NAT).
 		if cur := m.remote.Load(); cur == nil || cur.Port != src.Port || !cur.IP.Equal(src.IP) {
@@ -180,7 +190,9 @@ func (m *media) writeLoop() {
 		seq++
 		ts += frameBytes
 		if dst := m.remote.Load(); dst != nil && dst.Port != 0 && !dst.IP.IsUnspecified() {
-			_, _ = m.conn.WriteToUDP(pkt, dst)
+			if _, err := m.conn.WriteToUDP(pkt, dst); err == nil {
+				m.sent.Add(1)
+			}
 		}
 	}
 }

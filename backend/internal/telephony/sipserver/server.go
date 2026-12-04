@@ -83,6 +83,7 @@ type Server struct {
 	mu         sync.Mutex
 	calls      map[string]*callTransport
 	rejections map[string]Rejection
+	evlog      eventLog
 }
 
 func New(cfg Config, app App, log *slog.Logger) (*Server, error) {
@@ -140,6 +141,7 @@ func New(cfg Config, app App, log *slog.Logger) (*Server, error) {
 		res := sip.NewResponseFromRequest(req, 200, "OK", nil)
 		res.AppendHeader(sip.NewHeader("Allow", "INVITE, ACK, BYE, CANCEL, OPTIONS, UPDATE, NOTIFY"))
 		_ = tx.Respond(res)
+		s.emit(baseEvent(req), "options", false, 200, "o PBX consultou o servidor (OPTIONS) e recebeu resposta")
 	})
 	// CANCEL é tratado pela camada de transação; UPDATE e NOTIFY só precisam de um 200.
 	ok := func(req *sip.Request, tx sip.ServerTransaction) {
@@ -149,6 +151,8 @@ func New(cfg Config, app App, log *slog.Logger) (*Server, error) {
 	s.srv.OnNotify(ok)
 	s.srv.OnRegister(func(req *sip.Request, tx sip.ServerTransaction) {
 		_ = tx.Respond(sip.NewResponseFromRequest(req, 403, "Forbidden", nil))
+		s.emit(baseEvent(req), "register_refused", true, 403,
+			"o PBX tentou se registrar (REGISTER); este servidor só recebe chamadas por tronco, sem registro")
 	})
 	return s, nil
 }
@@ -185,11 +189,11 @@ func (s *Server) LastRejection(numberID string) (Rejection, bool) {
 	return r, ok
 }
 
-func (s *Server) reject(n Number, ip net.IP, reason string) {
+func (s *Server) reject(e Event, n Number, ip net.IP, code int, reason string) {
 	s.mu.Lock()
 	s.rejections[n.ID] = Rejection{At: time.Now(), IP: ip.String(), Reason: reason}
 	s.mu.Unlock()
-	s.log.Warn("sip_call_rejected", "phone_id", n.ID, "number", n.E164, "source_ip", ip.String(), "reason", reason)
+	s.emit(e.forNumber(&n), "invite_rejected", true, code, reason)
 }
 
 func respond(tx sip.ServerTransaction, req *sip.Request, code int, reason string, hdrs ...sip.Header) {
@@ -231,15 +235,18 @@ func (s *Server) nonceValid(n string) bool {
 
 // authorize decide qual número cadastrado aceita este INVITE. Devolve nil quando já respondeu
 // com a recusa (ou com o desafio de senha).
-func (s *Server) authorize(ctx context.Context, req *sip.Request, tx sip.ServerTransaction, nums []Number, ip net.IP) *Number {
+func (s *Server) authorize(ctx context.Context, e Event, req *sip.Request, tx sip.ServerTransaction, nums []Number, ip net.IP) *Number {
 	var withCreds []Number
 	for i := range nums {
 		n := nums[i]
 		if len(n.AllowedSources) == 0 && n.Username == "" {
-			continue // número sem nenhuma proteção configurada nunca atende
+			// número sem nenhuma proteção configurada nunca atende
+			s.reject(e, n, ip, 403, "número sem domínio/IP liberado nem usuário e senha")
+			continue
 		}
 		if len(n.AllowedSources) > 0 && !s.Resolver.Allowed(ctx, n.AllowedSources, ip) {
-			s.reject(n, ip, "origem não liberada")
+			s.reject(e, n, ip, 403, "origem não liberada: o IP de onde a chamada veio não está entre os liberados ("+
+				strings.Join(n.AllowedSources, ", ")+")")
 			continue
 		}
 		if n.Username == "" {
@@ -258,6 +265,8 @@ func (s *Server) authorize(ctx context.Context, req *sip.Request, tx sip.ServerT
 	if hdr == nil {
 		chal := digest.Challenge{Realm: digestRealm, Nonce: s.nonce(), Algorithm: "MD5"}
 		respond(tx, req, 401, "Unauthorized", sip.NewHeader("WWW-Authenticate", chal.String()))
+		s.emit(e.forNumber(&withCreds[0]), "invite_challenge", false, 401,
+			"pedimos usuário e senha ao PBX; ele deve reenviar a chamada autenticada")
 		return nil
 	}
 	cred, err := digest.ParseCredentials(hdr.Value())
@@ -274,7 +283,11 @@ func (s *Server) authorize(ctx context.Context, req *sip.Request, tx sip.ServerT
 			}
 		}
 	}
-	s.reject(withCreds[0], ip, "usuário ou senha incorretos")
+	tried := ""
+	if cred != nil {
+		tried = " (usuário enviado: " + cred.Username + ")"
+	}
+	s.reject(e, withCreds[0], ip, 403, "usuário ou senha incorretos"+tried)
 	respond(tx, req, 403, "Forbidden")
 	return nil
 }
@@ -288,48 +301,51 @@ func (s *Server) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 	defer cancel()
 
 	ip := sourceIP(req)
-	dialed := req.Recipient.User
-	if dialed == "" && req.To() != nil {
-		dialed = req.To().Address.User
-	}
+	ev := baseEvent(req)
+	dialed := ev.Dialed
 	if ip == nil || dialed == "" || req.From() == nil || req.CallID() == nil {
 		respond(tx, req, 400, "Bad Request")
+		s.emit(ev, "invite_bad_request", true, 400, "INVITE sem número de destino, origem ou Call-ID")
 		return
 	}
 	nums, err := s.app.FindNumbers(ctx, dialed)
 	if err != nil {
 		s.log.Error("sip_find_numbers_error", "error", err)
 		respond(tx, req, 500, "Server Error")
+		s.emit(ev, "invite_error", true, 500, "erro ao consultar os números cadastrados")
 		return
 	}
 	if len(nums) == 0 {
-		// Varredura de internet cai aqui o tempo todo: sem log acima de debug.
-		s.log.Debug("sip_unknown_number", "dialed", dialed, "source_ip", ip.String())
+		// Varredura de internet cai aqui o tempo todo; emit limita a um evento por IP a cada 10 s.
 		respond(tx, req, 404, "Not Found")
+		s.emit(ev, "invite_unknown_number", true, 404,
+			"o número discado ("+dialed+") não está cadastrado como SIP direto ou está inativo")
 		return
 	}
-	n := s.authorize(ctx, req, tx, nums, ip)
+	n := s.authorize(ctx, ev, req, tx, nums, ip)
 	if n == nil {
 		return
 	}
+	ev = ev.forNumber(n)
+	s.emit(ev, "invite_received", false, 0, "chamada recebida e autorizada; oferta de áudio: "+sdpSummary(req.Body()))
 
 	from := req.From().Address.User
 	callID := req.CallID().Value()
 	off, err := parseOffer(req.Body(), -1)
 	if err != nil {
-		s.reject(*n, ip, "áudio não suportado: o PBX precisa oferecer G.711 (PCMU ou PCMA) sem criptografia")
+		s.reject(ev, *n, ip, 488, "áudio não suportado: o PBX precisa oferecer G.711 (PCMU ou PCMA) sem criptografia. Oferta recebida: "+sdpSummary(req.Body()))
 		respond(tx, req, 488, "Not Acceptable Here")
 		return
 	}
 	call, code, reason := s.app.Accept(ctx, *n, from, callID)
 	if call == nil {
-		s.reject(*n, ip, reason)
+		s.reject(ev, *n, ip, code, reason)
 		respond(tx, req, code, sipReason(code))
 		return
 	}
 	conn, port, err := s.ports.listen()
 	if err != nil {
-		s.reject(*n, ip, "sem porta de áudio livre no servidor")
+		s.reject(ev, *n, ip, 503, "sem porta de áudio livre no servidor")
 		respond(tx, req, 503, "Service Unavailable")
 		return
 	}
@@ -343,25 +359,31 @@ func (s *Server) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 	if err != nil {
 		_ = conn.Close()
 		respond(tx, req, 400, "Bad Request")
+		s.reject(ev, *n, ip, 400, "INVITE inválido: "+err.Error())
 		return
 	}
 	tr := &callTransport{
 		srv: s, dlg: dlg, m: newMedia(conn, port, off), off: off,
 		inRate: call.InputRate, outRate: call.OutputRate,
 		hang: make(chan struct{}), dialed: dialed, sessID: time.Now().UnixNano() / 1000,
+		ev: ev, started: time.Now(),
 	}
 	s.mu.Lock()
 	s.calls[dlg.ID] = tr
 	s.mu.Unlock()
 
 	if err := dlg.RespondSDP(buildAnswer(s.cfg.PublicIP, port, tr.sessID, off)); err != nil {
-		s.log.Info("sip_call_not_established", "call_id", callID, "error", err)
+		s.emit(ev, "call_not_established", true, 0,
+			"atendemos (200 OK) mas o PBX não confirmou (sem ACK) ou cancelou: "+err.Error()+
+				". Se o PBX está atrás de NAT, confira o endereço de contato que ele anuncia")
+		tr.setEndedBy("chamada não estabelecida")
 		tr.remoteHangup()
 		_ = tr.Close("não estabelecida")
 		return
 	}
-	s.log.Info("sip_call_answered", "call_id", callID, "phone_id", n.ID, "from", from, "to", dialed,
-		"source_ip", ip.String(), "transport", tp, "codec", off.pt, "rtp_port", port)
+	s.emit(ev, "call_answered", false, 200, fmt.Sprintf(
+		"atendida com %s; nosso áudio na porta UDP %d; o PBX anunciou áudio em %s", codecName(off.pt), port, off.addr))
+	go tr.watchRTP()
 
 	go func() {
 		defer func() { _ = tr.Close("sessão finalizada") }()
@@ -403,11 +425,17 @@ func (s *Server) onReInvite(req *sip.Request, tx sip.ServerTransaction) {
 		off, err := parseOffer(body, int(tr.off.pt))
 		if err != nil || off.pt != tr.off.pt {
 			respond(tx, req, 488, "Not Acceptable Here")
+			s.emit(tr.ev, "reinvite_refused", true, 488, "o PBX tentou trocar o áudio no meio da chamada: "+sdpSummary(body))
 			return
 		}
 		tr.m.update(off)
 		tr.off.hold = off.hold
 		tr.off.dtmfPT = off.dtmfPT
+		detail := "o PBX renegociou o áudio: " + off.addr.String()
+		if off.hold {
+			detail += " (chamada em espera)"
+		}
+		s.emit(tr.ev, "reinvite", false, 200, detail)
 	}
 	res := sip.NewSDPResponseFromRequest(req, buildAnswer(s.cfg.PublicIP, tr.m.port, tr.sessID, tr.off))
 	res.AppendHeader(tr.dlg.InviteResponse.Contact().Clone())
@@ -417,6 +445,9 @@ func (s *Server) onReInvite(req *sip.Request, tx sip.ServerTransaction) {
 func (s *Server) onAck(req *sip.Request, tx sip.ServerTransaction) {
 	if tr := s.findCall(req); tr != nil {
 		_ = tr.dlg.ReadAck(req, tx)
+		if tr.acked.CompareAndSwap(false, true) {
+			s.emit(tr.ev, "ack_received", false, 0, "o PBX confirmou o atendimento (ACK); chamada estabelecida")
+		}
 	}
 }
 
@@ -429,6 +460,7 @@ func (s *Server) onBye(req *sip.Request, tx sip.ServerTransaction) {
 	if err := tr.dlg.ReadBye(req, tx); err != nil {
 		respond(tx, req, 200, "OK")
 	}
+	tr.setEndedBy("o PBX desligou (BYE)")
 	tr.remoteHangup()
 }
 
@@ -452,9 +484,45 @@ type callTransport struct {
 	hangOnce    sync.Once
 	closeOnce   sync.Once
 	transferred atomic.Bool
+
+	ev      Event // dados da chamada para o diagnóstico
+	started time.Time
+	acked   atomic.Bool
+	endedBy atomic.Pointer[string]
 }
 
 func (t *callTransport) remoteHangup() { t.hangOnce.Do(func() { close(t.hang) }) }
+
+// setEndedBy guarda o primeiro motivo de encerramento, que é o que vai para o diagnóstico.
+func (t *callTransport) setEndedBy(why string) { t.endedBy.CompareAndSwap(nil, &why) }
+
+// watchRTP avisa quando o áudio do PBX começa a chegar, ou que não chegou nada.
+func (t *callTransport) watchRTP() {
+	started := func(src *net.UDPAddr) {
+		detail := "áudio do PBX chegando de " + src.String()
+		if t.off.addr != nil && (!t.off.addr.IP.Equal(src.IP) || t.off.addr.Port != src.Port) {
+			detail += " (o SDP anunciava " + t.off.addr.String() + "; respondemos para o endereço real)"
+		}
+		t.srv.emit(t.ev, "rtp_started", false, 0, detail)
+	}
+	select {
+	case src := <-t.m.first:
+		started(src)
+		return
+	case <-t.m.done:
+		return
+	case <-time.After(5 * time.Second):
+	}
+	t.srv.emit(t.ev, "rtp_missing", true, 0, fmt.Sprintf(
+		"nenhum áudio do PBX em 5 s na porta UDP %d (pacotes com outro codec: %d). O SDP anunciava %s. "+
+			"Confira no PBX/firewall a saída UDP para as portas %d-%d deste servidor",
+		t.m.port, t.m.otherPT.Load(), t.off.addr, t.srv.cfg.RTPPortMin, t.srv.cfg.RTPPortMax))
+	select {
+	case src := <-t.m.first:
+		started(src)
+	case <-t.m.done:
+	}
+}
 
 func (t *callTransport) ReadEvent(ctx context.Context) (runtime.TransportEvent, error) {
 	select {
@@ -466,7 +534,7 @@ func (t *callTransport) ReadEvent(ctx context.Context) (runtime.TransportEvent, 
 	case <-t.hang:
 		return runtime.TransportEvent{Hangup: true}, nil
 	case <-t.m.idle:
-		t.srv.log.Warn("sip_rtp_timeout", "dialog", t.dlg.ID)
+		t.setEndedBy(fmt.Sprintf("sem áudio do PBX por %d s", int(rtpIdleTimeout.Seconds())))
 		return runtime.TransportEvent{Hangup: true}, nil
 	case <-ctx.Done():
 		return runtime.TransportEvent{}, ctx.Err()
@@ -506,6 +574,7 @@ func (t *callTransport) SendMessage(ctx context.Context, msg runtime.ServerMessa
 // quem chamou. Depois de uma transferência, dá tempo ao PBX de encerrar a perna por conta própria.
 func (t *callTransport) Close(reason string) error {
 	t.closeOnce.Do(func() {
+		t.setEndedBy("a plataforma encerrou (" + reason + ")")
 		go func() {
 			wait := func(d time.Duration, until func() bool) {
 				deadline := time.After(d)
@@ -530,10 +599,13 @@ func (t *callTransport) Close(reason string) error {
 			default:
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				if err := t.dlg.Bye(ctx); err != nil {
-					t.srv.log.Debug("sip_bye_error", "dialog", t.dlg.ID, "error", err)
+					t.srv.emit(t.ev, "bye_failed", true, 0, "enviamos BYE e o PBX não respondeu: "+err.Error())
 				}
 				cancel()
 			}
+			t.srv.emit(t.ev, "call_ended", t.m.recv.Load() == 0, 0, fmt.Sprintf(
+				"%s; duração %d s; pacotes de áudio recebidos do PBX: %d, enviados ao PBX: %d",
+				*t.endedBy.Load(), int(time.Since(t.started).Seconds()), t.m.recv.Load(), t.m.sent.Load()))
 			t.m.close()
 			_ = t.dlg.Close()
 			t.srv.mu.Lock()
@@ -592,11 +664,14 @@ func (t *callTransport) OnTransferRequest(ctx context.Context, treq runtime.Tran
 	defer cancel()
 	res, err := t.dlg.Do(rctx, refer)
 	if err != nil {
+		t.srv.emit(t.ev, "transfer_failed", true, 0, "REFER para "+target+" sem resposta do PBX: "+err.Error())
 		return fmt.Errorf("transferência SIP sem resposta do PBX: %w", err)
 	}
 	if res.StatusCode >= 300 {
+		t.srv.emit(t.ev, "transfer_failed", true, res.StatusCode, "o PBX recusou a transferência (REFER) para "+target)
 		return fmt.Errorf("o PBX recusou a transferência: %d %s", res.StatusCode, res.Reason)
 	}
+	t.srv.emit(t.ev, "transfer", false, res.StatusCode, "transferência (REFER) aceita pelo PBX para "+target)
 	t.transferred.Store(true)
 	return nil
 }

@@ -140,3 +140,25 @@ func buildAnswer(publicIP string, port int, sessID int64, o offer) []byte {
 	}
 	return []byte(sb.String())
 }
+
+// sdpSummary resume o que o PBX ofereceu (linhas de endereço e de mídia), para o diagnóstico.
+func sdpSummary(body []byte) string {
+	if len(body) == 0 {
+		return "INVITE sem SDP"
+	}
+	var keep []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "m=") || strings.HasPrefix(line, "c=") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, " | ")
+}
+
+func codecName(pt uint8) string {
+	if pt == ptPCMA {
+		return "PCMA"
+	}
+	return "PCMU"
+}
