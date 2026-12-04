@@ -5,6 +5,7 @@ import { api, type SipEvent } from '../api'
 const kindLabel: Record<string, string> = {
   options: 'Consulta do PBX',
   register_refused: 'Registro recusado',
+  register_ok: 'Aparelho registrado',
   invite_bad_request: 'Chamada inválida',
   invite_error: 'Erro interno',
   invite_unknown_number: 'Número não cadastrado',

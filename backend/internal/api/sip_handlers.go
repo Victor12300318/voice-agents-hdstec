@@ -33,9 +33,16 @@ func validateSIPTrunk(sources []string, username string, hasPassword bool) ([]st
 // FindNumbers implementa sipserver.App.
 func (s *Server) FindNumbers(ctx context.Context, dialed string) ([]sipserver.Number, error) {
 	list, err := s.Store.FindSIPNumbers(ctx, dialed)
-	if err != nil {
-		return nil, err
-	}
+	return sipNumbers(list), err
+}
+
+// FindByUsername implementa sipserver.App.
+func (s *Server) FindByUsername(ctx context.Context, username string) ([]sipserver.Number, error) {
+	list, err := s.Store.FindSIPNumbersByUsername(ctx, username)
+	return sipNumbers(list), err
+}
+
+func sipNumbers(list []store.PhoneNumber) []sipserver.Number {
 	out := make([]sipserver.Number, 0, len(list))
 	for _, p := range list {
 		out = append(out, sipserver.Number{
@@ -43,7 +50,7 @@ func (s *Server) FindNumbers(ctx context.Context, dialed string) ([]sipserver.Nu
 			AllowedSources: p.SIPAllowedSources, Username: p.SIPUsername, Password: p.SIPPassword,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // Accept implementa sipserver.App: mesmas regras do ingresso Twilio (agente ativo, versão

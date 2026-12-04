@@ -44,6 +44,7 @@ func main() {
 	seconds := flag.Int("seconds", 12, "duração da chamada")
 	codec := flag.Int("codec", 0, "0 = PCMU, 8 = PCMA")
 	wav := flag.String("wav", "", "arquivo .wav para gravar o que o agente falou")
+	register := flag.Bool("register", false, "registrar antes de ligar, como um softphone (exige -user e -pass)")
 	flag.Parse()
 	if *number == "" {
 		fmt.Println("informe -number")
@@ -122,6 +123,28 @@ func main() {
 		os.Exit(1)
 	}
 	step(res.StatusCode == 200, "sinalização: OPTIONS respondeu %d %s", res.StatusCode, res.Reason)
+
+	// 1b. REGISTER, como um softphone faz antes de ligar.
+	if *register {
+		rctx, rcancel := context.WithTimeout(ctx, 8*time.Second)
+		reg := sip.NewRequest(sip.REGISTER, optTarget)
+		reg.AppendHeader(sip.NewHeader("Contact", fmt.Sprintf("<sip:%s@%s:%d>", *from, localIP, sipPort)))
+		reg.AppendHeader(sip.NewHeader("Expires", "300"))
+		rres, err := client.Do(rctx, reg)
+		if err == nil && rres.StatusCode == 401 {
+			rres, err = client.DoDigestAuth(rctx, reg, rres, sipgo.DigestAuth{Username: *user, Password: *pass})
+		}
+		rcancel()
+		if err != nil {
+			step(false, "registro sem resposta: %v", err)
+			os.Exit(1)
+		}
+		step(rres.StatusCode == 200, "registro (REGISTER) respondeu %d %s", rres.StatusCode, rres.Reason)
+		if rres.StatusCode != 200 {
+			fmt.Println("Veja o motivo em Telefonia > Diagnóstico SIP no painel.")
+			os.Exit(1)
+		}
+	}
 
 	// 2. INVITE
 	rtpPort := rtp.LocalAddr().(*net.UDPAddr).Port

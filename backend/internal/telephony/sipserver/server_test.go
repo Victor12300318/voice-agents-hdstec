@@ -38,6 +38,16 @@ func (a *fakeApp) FindNumbers(ctx context.Context, dialed string) ([]Number, err
 	return out, nil
 }
 
+func (a *fakeApp) FindByUsername(ctx context.Context, username string) ([]Number, error) {
+	var out []Number
+	for _, n := range a.numbers {
+		if n.Username != "" && n.Username == username {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
 func (a *fakeApp) Accept(ctx context.Context, n Number, from, callID string) (*Call, int, string) {
 	a.from = from
 	return &Call{InputRate: 16000, OutputRate: 24000, Run: func(ctx context.Context, tr runtime.CallTransport) {
@@ -420,5 +430,58 @@ func TestTCPTransferAndAgentHangup(t *testing.T) {
 	case <-p.gotBye:
 	case <-time.After(8 * time.Second):
 		t.Fatal("o PBX não recebeu o BYE por TCP")
+	}
+}
+
+// Softphone: registra com o usuário e a senha do número antes de ligar.
+func TestSoftphoneRegister(t *testing.T) {
+	app := &fakeApp{numbers: []Number{
+		{ID: "n1", OrgID: "org1", E164: "+2209", Username: "victor", Password: "s3nha"},
+		{ID: "n2", OrgID: "org1", E164: "+2210", Username: "preso", Password: "s3nha", AllowedSources: []string{"10.9.9.9"}},
+	}}
+	srv, p := setup(t, app)
+
+	register := func(user, pass string) int {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req := sip.NewRequest(sip.REGISTER, p.target)
+		req.AppendHeader(sip.NewHeader("Contact", "<sip:"+user+"@127.0.0.1>"))
+		req.AppendHeader(sip.NewHeader("Expires", "300"))
+		res, err := p.dua.Client.Do(ctx, req)
+		if err != nil {
+			t.Fatalf("REGISTER: %v", err)
+		}
+		if res.StatusCode != 401 {
+			return res.StatusCode
+		}
+		res, err = p.dua.Client.DoDigestAuth(ctx, req, res, sipgo.DigestAuth{Username: user, Password: pass})
+		if err != nil {
+			t.Fatalf("REGISTER autenticado: %v", err)
+		}
+		return res.StatusCode
+	}
+	if code := register("victor", "s3nha"); code != 200 {
+		t.Fatalf("registro correto respondeu %d", code)
+	}
+	if code := register("victor", "errada"); code != 403 {
+		t.Errorf("senha errada respondeu %d", code)
+	}
+	if code := register("preso", "s3nha"); code != 403 {
+		t.Errorf("origem não liberada respondeu %d", code)
+	}
+	if r, _ := srv.LastRejection("n2"); !strings.Contains(r.Reason, "IP que não está entre os liberados") {
+		t.Errorf("recusa do registro = %+v", r)
+	}
+	if code := register("ninguem", "x"); code != 403 {
+		t.Errorf("usuário desconhecido respondeu %d", code)
+	}
+	ok := false
+	for _, e := range srv.Events(context.Background(), "org1", nil) {
+		if e.Kind == "register_ok" && e.Number == "+2209" {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Error("registro aceito não apareceu no diagnóstico")
 	}
 }

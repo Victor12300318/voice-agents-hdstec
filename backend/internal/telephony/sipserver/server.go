@@ -49,6 +49,9 @@ type Call struct {
 type App interface {
 	// FindNumbers devolve os números SIP ativos que correspondem ao número discado.
 	FindNumbers(ctx context.Context, dialed string) ([]Number, error)
+	// FindByUsername devolve os números SIP ativos cujo usuário de tronco é este. Usado quando um
+	// softphone ou PBX se registra antes de ligar.
+	FindByUsername(ctx context.Context, username string) ([]Number, error)
 	// Accept valida agente e limites. Recusa com um status SIP (ex.: 404, 486) e o motivo.
 	Accept(ctx context.Context, n Number, from, callID string) (*Call, int, string)
 }
@@ -149,11 +152,7 @@ func New(cfg Config, app App, log *slog.Logger) (*Server, error) {
 	}
 	s.srv.OnRequest(sip.UPDATE, ok)
 	s.srv.OnNotify(ok)
-	s.srv.OnRegister(func(req *sip.Request, tx sip.ServerTransaction) {
-		_ = tx.Respond(sip.NewResponseFromRequest(req, 403, "Forbidden", nil))
-		s.emit(baseEvent(req), "register_refused", true, 403,
-			"o PBX tentou se registrar (REGISTER); este servidor só recebe chamadas por tronco, sem registro")
-	})
+	s.srv.OnRegister(s.onRegister)
 	return s, nil
 }
 
@@ -271,14 +270,9 @@ func (s *Server) authorize(ctx context.Context, e Event, req *sip.Request, tx si
 	}
 	cred, err := digest.ParseCredentials(hdr.Value())
 	if err == nil && s.nonceValid(cred.Nonce) {
-		chal := digest.Challenge{Realm: digestRealm, Nonce: cred.Nonce, Algorithm: "MD5"}
 		for i := range withCreds {
 			n := withCreds[i]
-			if n.Username != cred.Username {
-				continue
-			}
-			want, dErr := digest.Digest(&chal, digest.Options{Method: "INVITE", URI: cred.URI, Username: n.Username, Password: n.Password})
-			if dErr == nil && subtle.ConstantTimeCompare([]byte(want.Response), []byte(cred.Response)) == 1 {
+			if s.digestOK(cred, "INVITE", n) {
 				return &n
 			}
 		}
@@ -290,6 +284,91 @@ func (s *Server) authorize(ctx context.Context, e Event, req *sip.Request, tx si
 	s.reject(e, withCreds[0], ip, 403, "usuário ou senha incorretos"+tried)
 	respond(tx, req, 403, "Forbidden")
 	return nil
+}
+
+// onRegister atende softphones e PBXs que só ligam depois de se registrar. O registro é aceito
+// quando usuário e senha são os de um número SIP (e a origem está liberada, se o número restringe
+// origem). Nada é guardado: a plataforma não entrega chamadas para quem se registrou.
+func (s *Server) onRegister(req *sip.Request, tx sip.ServerTransaction) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ev := baseEvent(req)
+	ev.Dialed = ""
+	ip := sourceIP(req)
+	hdr := req.GetHeader("Authorization")
+	if hdr == nil {
+		hdr = req.GetHeader("Proxy-Authorization")
+	}
+	if hdr == nil || ip == nil {
+		chal := digest.Challenge{Realm: digestRealm, Nonce: s.nonce(), Algorithm: "MD5"}
+		respond(tx, req, 401, "Unauthorized", sip.NewHeader("WWW-Authenticate", chal.String()))
+		return
+	}
+	cred, err := digest.ParseCredentials(hdr.Value())
+	if err != nil {
+		respond(tx, req, 400, "Bad Request")
+		return
+	}
+	nums, err := s.app.FindByUsername(ctx, cred.Username)
+	if err != nil {
+		s.log.Error("sip_find_numbers_error", "error", err)
+		respond(tx, req, 500, "Server Error")
+		return
+	}
+	if len(nums) == 0 {
+		respond(tx, req, 403, "Forbidden")
+		s.emit(ev, "register_refused", true, 403, "registro com um usuário que não é de nenhum número SIP: "+cred.Username)
+		return
+	}
+	if !s.nonceValid(cred.Nonce) {
+		chal := digest.Challenge{Realm: digestRealm, Nonce: s.nonce(), Algorithm: "MD5", Stale: true}
+		respond(tx, req, 401, "Unauthorized", sip.NewHeader("WWW-Authenticate", chal.String()))
+		return
+	}
+	var okNum *Number
+	reason := "senha incorreta no registro (usuário " + cred.Username + ")"
+	for i := range nums {
+		n := nums[i]
+		if !s.digestOK(cred, "REGISTER", n) {
+			continue
+		}
+		if len(n.AllowedSources) > 0 && !s.Resolver.Allowed(ctx, n.AllowedSources, ip) {
+			reason = "registro com usuário e senha corretos, mas de um IP que não está entre os liberados do número (" +
+				strings.Join(n.AllowedSources, ", ") + "). Adicione este IP ao número ou deixe o campo de domínio/IP vazio"
+			continue
+		}
+		okNum = &n
+		break
+	}
+	if okNum == nil {
+		s.reject(ev, nums[0], ip, 403, reason)
+		respond(tx, req, 403, "Forbidden")
+		return
+	}
+	expires := "300"
+	if h := req.GetHeader("Expires"); h != nil {
+		expires = strings.TrimSpace(h.Value())
+	}
+	res := sip.NewResponseFromRequest(req, 200, "OK", nil)
+	if c := req.Contact(); c != nil && expires != "0" {
+		res.AppendHeader(c.Clone())
+	}
+	res.AppendHeader(sip.NewHeader("Expires", expires))
+	_ = tx.Respond(res)
+	if expires != "0" {
+		s.emit(ev.forNumber(okNum), "register_ok", false, 200,
+			"aparelho registrado com o usuário "+cred.Username+"; para falar com o agente, disque "+strings.TrimPrefix(okNum.E164, "+"))
+	}
+}
+
+// digestOK confere a resposta digest do pedido contra o usuário e a senha do número.
+func (s *Server) digestOK(cred *digest.Credentials, method string, n Number) bool {
+	if n.Username == "" || n.Username != cred.Username {
+		return false
+	}
+	chal := digest.Challenge{Realm: digestRealm, Nonce: cred.Nonce, Algorithm: "MD5"}
+	want, err := digest.Digest(&chal, digest.Options{Method: method, URI: cred.URI, Username: n.Username, Password: n.Password})
+	return err == nil && subtle.ConstantTimeCompare([]byte(want.Response), []byte(cred.Response)) == 1
 }
 
 func (s *Server) onInvite(req *sip.Request, tx sip.ServerTransaction) {

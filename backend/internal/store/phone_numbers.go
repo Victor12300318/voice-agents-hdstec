@@ -384,6 +384,31 @@ func (s *Store) FindSIPNumbers(ctx context.Context, dialed string) ([]PhoneNumbe
 	return out, rows.Err()
 }
 
+// FindSIPNumbersByUsername devolve os números de tronco SIP ativos com este usuário de tronco.
+func (s *Store) FindSIPNumbersByUsername(ctx context.Context, username string) ([]PhoneNumber, error) {
+	if username == "" {
+		return nil, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT `+phoneCols+`
+		FROM phone_numbers p
+		WHERE p.sip_username = $1 AND p.active = true AND p.provider = 'sip'
+		ORDER BY p.created_at`, username)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PhoneNumber
+	for rows.Next() {
+		p, err := scanPhone(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 func normalizeE164(s string) string {
 	s = strings.TrimSpace(s)
 	// Remove espaços, traços, parênteses
