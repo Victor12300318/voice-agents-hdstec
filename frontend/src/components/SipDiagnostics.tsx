@@ -88,10 +88,9 @@ export default function SipDiagnostics() {
           {err && <p className="px-4 py-3 text-xs text-red-600">{err}</p>}
           {events && events.length === 0 && !err && (
             <p className="px-4 py-4 text-xs text-zinc-500 leading-relaxed">
-              Nenhuma chamada SIP chegou de um PBX liberado desde que o servidor iniciou. Se o PBX já discou, a
-              chamada não está chegando a este servidor: confira no PBX o endereço e a porta do tronco e se a saída
-              para a porta 5060 está liberada. Chamadas de um IP que não está em nenhum número também não aparecem
-              aqui; ficam só no log do servidor.
+              Nenhuma chamada ou registro SIP chegou desde que o servidor iniciou. Se o PBX ou o aparelho já tentou,
+              a tentativa não está chegando a este servidor: confira o endereço e a porta configurados e se a saída
+              para a porta 5060 está liberada na rede de origem.
             </p>
           )}
           {events && events.length > 0 && (

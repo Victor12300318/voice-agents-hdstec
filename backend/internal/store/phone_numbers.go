@@ -385,15 +385,14 @@ func (s *Store) FindSIPNumbers(ctx context.Context, dialed string) ([]PhoneNumbe
 }
 
 // FindSIPNumbersByUsername devolve os números de tronco SIP ativos com este usuário de tronco.
+// Com usuário vazio, devolve os números liberados só por domínio/IP.
 func (s *Store) FindSIPNumbersByUsername(ctx context.Context, username string) ([]PhoneNumber, error) {
-	if username == "" {
-		return nil, nil
-	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT `+phoneCols+`
 		FROM phone_numbers p
 		WHERE p.sip_username = $1 AND p.active = true AND p.provider = 'sip'
-		ORDER BY p.created_at`, username)
+		ORDER BY p.created_at
+		LIMIT 500`, username)
 	if err != nil {
 		return nil, err
 	}

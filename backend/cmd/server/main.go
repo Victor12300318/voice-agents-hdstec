@@ -177,6 +177,7 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		sipSrv, sipErr := sipserver.New(sipserver.Config{
 			ListenAddr: cfg.SIPListenAddr, PublicIP: cfg.SIPPublicIP,
 			RTPPortMin: cfg.SIPRTPPortMin, RTPPortMax: cfg.SIPRTPPortMax,
+			HideUnlistedEvents: os.Getenv("SIP_DIAG_HIDE_UNLISTED") == "true",
 		}, srv, log)
 		if sipErr != nil {
 			// Configuração SIP errada não pode derrubar o painel nem as chamadas da Twilio.

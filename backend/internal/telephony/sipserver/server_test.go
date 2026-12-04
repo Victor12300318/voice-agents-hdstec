@@ -41,7 +41,7 @@ func (a *fakeApp) FindNumbers(ctx context.Context, dialed string) ([]Number, err
 func (a *fakeApp) FindByUsername(ctx context.Context, username string) ([]Number, error) {
 	var out []Number
 	for _, n := range a.numbers {
-		if n.Username != "" && n.Username == username {
+		if n.Username == username {
 			out = append(out, n)
 		}
 	}
@@ -294,6 +294,14 @@ func TestInboundCallByDomain(t *testing.T) {
 	if unknown != 1 {
 		t.Errorf("número desconhecido apareceu %d vezes no diagnóstico", unknown)
 	}
+	shown := false
+	for _, e := range srv.Events(context.Background(), "org1", []string{"10.1.1.1"}) {
+		shown = shown || e.Kind == "invite_unknown_number"
+	}
+	if !shown {
+		t.Error("por padrão o diagnóstico mostra também o que vem de IP não liberado")
+	}
+	srv.cfg.HideUnlistedEvents = true
 	for _, e := range srv.Events(context.Background(), "org1", []string{"10.1.1.1"}) {
 		if e.Kind == "invite_unknown_number" {
 			t.Error("evento de origem não liberada vazou para a organização")
@@ -474,6 +482,11 @@ func TestSoftphoneRegister(t *testing.T) {
 	}
 	if code := register("ninguem", "x"); code != 403 {
 		t.Errorf("usuário desconhecido respondeu %d", code)
+	}
+	// Número liberado só por IP: o aparelho desse IP registra sem senha nenhuma.
+	app.numbers = append(app.numbers, Number{ID: "n3", OrgID: "org1", E164: "+2309", AllowedSources: []string{"127.0.0.1"}})
+	if code := register("qualquer", ""); code != 200 {
+		t.Errorf("registro pelo IP liberado respondeu %d", code)
 	}
 	ok := false
 	for _, e := range srv.Events(context.Background(), "org1", nil) {

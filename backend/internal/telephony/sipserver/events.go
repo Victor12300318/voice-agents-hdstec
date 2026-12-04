@@ -146,8 +146,9 @@ func (s *Server) emit(e Event, kind string, warn bool, status int, detail string
 }
 
 // Events devolve o histórico recente visível para uma organização, do mais novo para o mais
-// antigo: tudo que casou com um número dela e, do que não casou com número nenhum, só o que veio
-// de uma origem que ela liberou (o PBX discando um número diferente do cadastrado, por exemplo).
+// antigo: tudo que casou com um número dela e o que não casou com número nenhum (o PBX discando
+// um número diferente do cadastrado, um aparelho saindo de um IP não liberado). Com
+// HideUnlistedEvents, deste segundo grupo só aparece o que veio de uma origem que ela liberou.
 func (s *Server) Events(ctx context.Context, orgID string, sources []string) []Event {
 	s.evlog.mu.Lock()
 	matched := append([]Event(nil), s.evlog.matched...)
@@ -163,6 +164,9 @@ func (s *Server) Events(ctx context.Context, orgID string, sources []string) []E
 	allowed := map[string]bool{}
 	for _, e := range unmatched {
 		ok, done := allowed[e.SourceIP]
+		if !s.cfg.HideUnlistedEvents {
+			ok, done = true, true
+		}
 		if !done {
 			if ip := net.ParseIP(e.SourceIP); ip != nil && len(sources) > 0 {
 				ok = s.Resolver.Allowed(ctx, sources, ip)

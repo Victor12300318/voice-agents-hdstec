@@ -50,7 +50,8 @@ type App interface {
 	// FindNumbers devolve os números SIP ativos que correspondem ao número discado.
 	FindNumbers(ctx context.Context, dialed string) ([]Number, error)
 	// FindByUsername devolve os números SIP ativos cujo usuário de tronco é este. Usado quando um
-	// softphone ou PBX se registra antes de ligar.
+	// softphone ou PBX se registra antes de ligar. Com usuário vazio, devolve os números
+	// liberados só por domínio/IP.
 	FindByUsername(ctx context.Context, username string) ([]Number, error)
 	// Accept valida agente e limites. Recusa com um status SIP (ex.: 404, 486) e o motivo.
 	Accept(ctx context.Context, n Number, from, callID string) (*Call, int, string)
@@ -61,6 +62,10 @@ type Config struct {
 	PublicIP   string // IP público anunciado no SDP e no Contact
 	RTPPortMin int
 	RTPPortMax int
+	// HideUnlistedEvents esconde do diagnóstico o que vem de IPs que a organização não liberou
+	// (para instalações com várias organizações). Por padrão aparece tudo, para o dono descobrir
+	// de qual IP o aparelho ou o PBX dele está saindo.
+	HideUnlistedEvents bool
 }
 
 // Rejection é a última ligação recusada de um número; o painel mostra para diagnosticar o tronco.
@@ -299,7 +304,40 @@ func (s *Server) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 	if hdr == nil {
 		hdr = req.GetHeader("Proxy-Authorization")
 	}
-	if hdr == nil || ip == nil {
+	if ip == nil {
+		respond(tx, req, 400, "Bad Request")
+		return
+	}
+	accept := func(n *Number, detail string) {
+		expires := "300"
+		if h := req.GetHeader("Expires"); h != nil {
+			expires = strings.TrimSpace(h.Value())
+		}
+		res := sip.NewResponseFromRequest(req, 200, "OK", nil)
+		if c := req.Contact(); c != nil && expires != "0" {
+			res.AppendHeader(c.Clone())
+		}
+		res.AppendHeader(sip.NewHeader("Expires", expires))
+		_ = tx.Respond(res)
+		if expires != "0" {
+			s.emit(ev.forNumber(n), "register_ok", false, 200, detail+"; para falar com o agente, disque "+strings.TrimPrefix(n.E164, "+"))
+		}
+	}
+	// Número liberado só por domínio/IP: o aparelho que vem desse IP registra sem senha.
+	byIP, err := s.app.FindByUsername(ctx, "")
+	if err != nil {
+		s.log.Error("sip_find_numbers_error", "error", err)
+		respond(tx, req, 500, "Server Error")
+		return
+	}
+	for i := range byIP {
+		n := byIP[i]
+		if len(n.AllowedSources) > 0 && s.Resolver.Allowed(ctx, n.AllowedSources, ip) {
+			accept(&n, "aparelho registrado pelo IP liberado, sem senha")
+			return
+		}
+	}
+	if hdr == nil {
 		chal := digest.Challenge{Realm: digestRealm, Nonce: s.nonce(), Algorithm: "MD5"}
 		respond(tx, req, 401, "Unauthorized", sip.NewHeader("WWW-Authenticate", chal.String()))
 		return
@@ -309,7 +347,10 @@ func (s *Server) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 		respond(tx, req, 400, "Bad Request")
 		return
 	}
-	nums, err := s.app.FindByUsername(ctx, cred.Username)
+	var nums []Number
+	if cred.Username != "" {
+		nums, err = s.app.FindByUsername(ctx, cred.Username)
+	}
 	if err != nil {
 		s.log.Error("sip_find_numbers_error", "error", err)
 		respond(tx, req, 500, "Server Error")
@@ -317,7 +358,9 @@ func (s *Server) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 	}
 	if len(nums) == 0 {
 		respond(tx, req, 403, "Forbidden")
-		s.emit(ev, "register_refused", true, 403, "registro com um usuário que não é de nenhum número SIP: "+cred.Username)
+		s.emit(ev, "register_refused", true, 403, "registro recusado: o IP "+ip.String()+
+			" não está liberado em nenhum número SIP e o login \""+cred.Username+"\" não é usuário de tronco de nenhum número. "+
+			"Se o aparelho é seu, coloque este IP no campo de domínio/IP do número")
 		return
 	}
 	if !s.nonceValid(cred.Nonce) {
@@ -345,20 +388,7 @@ func (s *Server) onRegister(req *sip.Request, tx sip.ServerTransaction) {
 		respond(tx, req, 403, "Forbidden")
 		return
 	}
-	expires := "300"
-	if h := req.GetHeader("Expires"); h != nil {
-		expires = strings.TrimSpace(h.Value())
-	}
-	res := sip.NewResponseFromRequest(req, 200, "OK", nil)
-	if c := req.Contact(); c != nil && expires != "0" {
-		res.AppendHeader(c.Clone())
-	}
-	res.AppendHeader(sip.NewHeader("Expires", expires))
-	_ = tx.Respond(res)
-	if expires != "0" {
-		s.emit(ev.forNumber(okNum), "register_ok", false, 200,
-			"aparelho registrado com o usuário "+cred.Username+"; para falar com o agente, disque "+strings.TrimPrefix(okNum.E164, "+"))
-	}
+	accept(okNum, "aparelho registrado com o usuário "+cred.Username)
 }
 
 // digestOK confere a resposta digest do pedido contra o usuário e a senha do número.
