@@ -42,8 +42,15 @@ type Number struct {
 type Call struct {
 	InputRate  int
 	OutputRate int
-	Run        func(ctx context.Context, tr runtime.CallTransport)
+	// Ready fecha quando o agente está pronto para falar. O servidor deixa o PBX ouvindo o toque
+	// de chamada até lá (no máximo answerWait), para a saudação sair logo depois do atendimento
+	// em vez de o chamador ouvir silêncio. Nil = atende na hora.
+	Ready <-chan struct{}
+	Run   func(ctx context.Context, tr runtime.CallTransport)
 }
+
+// answerWait é o máximo que uma chamada fica tocando à espera do agente antes de ser atendida.
+var answerWait = 4 * time.Second
 
 // App liga o servidor SIP ao resto da plataforma (números, agentes, limites).
 type App interface {
@@ -481,9 +488,36 @@ func (s *Server) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 	s.calls[dlg.ID] = tr
 	s.mu.Unlock()
 
+	// Toca (180) enquanto o agente se prepara: o chamador ouve o toque em vez de silêncio e a
+	// saudação sai logo depois do atendimento.
+	canceled := false
+	if call.Ready != nil {
+		_ = dlg.Respond(180, "Ringing", nil)
+		wait := time.NewTimer(answerWait)
+		select {
+		case <-call.Ready:
+		case <-wait.C:
+		case <-tx.Done():
+			canceled = true
+		case <-dlg.Context().Done(): // CANCEL do PBX
+			canceled = true
+		}
+		wait.Stop()
+	}
+	if canceled {
+		_ = dlg.Respond(487, "Request Terminated", nil)
+		s.emit(ev, "call_not_established", true, 0,
+			fmt.Sprintf("o PBX desistiu da chamada enquanto tocava, %d ms depois do INVITE", time.Since(tr.started).Milliseconds()))
+		tr.setEndedBy("chamada não estabelecida")
+		tr.remoteHangup()
+		_ = tr.Close("não estabelecida")
+		return
+	}
+
 	// RespondSDP só volta depois do ACK do PBX; o evento de atendimento sai antes, na ordem real.
 	s.emit(ev, "call_answered", false, 200, fmt.Sprintf(
-		"atendemos com %s; nosso áudio na porta UDP %d; o PBX anunciou áudio em %s", codecName(off.pt), port, off.addr))
+		"atendemos com %s depois de %d ms tocando; nosso áudio na porta UDP %d; o PBX anunciou áudio em %s",
+		codecName(off.pt), time.Since(tr.started).Milliseconds(), port, off.addr))
 	if err := dlg.RespondSDP(buildAnswer(s.cfg.PublicIP, port, tr.sessID, off)); err != nil {
 		s.emit(ev, "call_not_established", true, 0,
 			"atendemos (200 OK) mas o PBX não confirmou (sem ACK) ou cancelou: "+err.Error()+

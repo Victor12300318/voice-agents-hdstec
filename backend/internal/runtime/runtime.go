@@ -103,6 +103,19 @@ func (rt *Runtime) PrewarmCall(
 	}()
 }
 
+// PrewarmReady devolve um canal que fecha quando a sessão pré-aquecida desta chamada está pronta
+// (ou falhou). Sem pré-aquecimento em andamento, devolve um canal já fechado.
+func (rt *Runtime) PrewarmReady(callSid string) <-chan struct{} {
+	rt.prefetchMu.Lock()
+	defer rt.prefetchMu.Unlock()
+	if entry, ok := rt.prewarmByID[callSid]; ok {
+		return entry.done
+	}
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
 func (rt *Runtime) consumePrewarmedCall(ctx context.Context, callSid string) (*preparedSession, bool, error) {
 	if rt == nil || callSid == "" {
 		return nil, false, nil

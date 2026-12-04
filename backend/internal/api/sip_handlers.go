@@ -84,6 +84,7 @@ func (s *Server) Accept(ctx context.Context, n sipserver.Number, from, callID st
 	return &sipserver.Call{
 		InputRate:  cat.InputSampleRate,
 		OutputRate: cat.OutputSampleRate,
+		Ready:      s.Runtime.PrewarmReady(callID),
 		Run: func(runCtx context.Context, tr runtime.CallTransport) {
 			s.Log.Info("sip_session_starting", "call_sid", callID, "from", from, "to", phone.E164, "agent", ag.Name)
 			s.Runtime.RunSessionWithOptions(runCtx, runtime.SessionOptions{

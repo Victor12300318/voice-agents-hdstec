@@ -26,6 +26,7 @@ type fakeApp struct {
 	hangup  chan struct{}
 	tr      runtime.CallTransport
 	from    string
+	ready   chan struct{} // nil = agente pronto na hora
 }
 
 func (a *fakeApp) FindNumbers(ctx context.Context, dialed string) ([]Number, error) {
@@ -50,7 +51,7 @@ func (a *fakeApp) FindByUsername(ctx context.Context, username string) ([]Number
 
 func (a *fakeApp) Accept(ctx context.Context, n Number, from, callID string) (*Call, int, string) {
 	a.from = from
-	return &Call{InputRate: 16000, OutputRate: 24000, Run: func(ctx context.Context, tr runtime.CallTransport) {
+	return &Call{InputRate: 16000, OutputRate: 24000, Ready: a.ready, Run: func(ctx context.Context, tr runtime.CallTransport) {
 		a.mu.Lock()
 		a.tr = tr
 		a.mu.Unlock()
@@ -496,5 +497,82 @@ func TestSoftphoneRegister(t *testing.T) {
 	}
 	if !ok {
 		t.Error("registro aceito não apareceu no diagnóstico")
+	}
+}
+
+// O PBX fica ouvindo o toque até o agente estar pronto; só então a chamada é atendida.
+func TestRingsUntilAgentReady(t *testing.T) {
+	app := &fakeApp{ready: make(chan struct{}), numbers: []Number{{ID: "n1", OrgID: "org1", E164: "+2309", AllowedSources: []string{"127.0.0.1"}}}}
+	_, p := setup(t, app)
+	time.AfterFunc(400*time.Millisecond, func() { close(app.ready) })
+	start := time.Now()
+	sess, err := p.invite("2309", "0", sipgo.AnswerOptions{})
+	if err != nil {
+		t.Fatalf("chamada não atendida: %v", err)
+	}
+	if d := time.Since(start); d < 350*time.Millisecond || d > 2*time.Second {
+		t.Errorf("atendeu em %v; devia esperar o agente (~400 ms)", d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = sess.Bye(ctx)
+}
+
+// Agente que demora demais: a chamada é atendida mesmo assim quando o limite de toque vence.
+func TestAnswersWhenAgentIsSlow(t *testing.T) {
+	old := answerWait
+	answerWait = 300 * time.Millisecond
+	defer func() { answerWait = old }()
+	app := &fakeApp{ready: make(chan struct{}), numbers: []Number{{ID: "n1", OrgID: "org1", E164: "+2309", AllowedSources: []string{"127.0.0.1"}}}}
+	_, p := setup(t, app)
+	start := time.Now()
+	sess, err := p.invite("2309", "0", sipgo.AnswerOptions{})
+	if err != nil {
+		t.Fatalf("chamada não atendida: %v", err)
+	}
+	if d := time.Since(start); d < 250*time.Millisecond || d > 2*time.Second {
+		t.Errorf("atendeu em %v; devia atender no limite (~300 ms)", d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = sess.Bye(ctx)
+}
+
+// O PBX desiste enquanto toca: a chamada não é atendida e o agente nunca começa.
+func TestCancelWhileRinging(t *testing.T) {
+	app := &fakeApp{ready: make(chan struct{}), numbers: []Number{{ID: "n1", OrgID: "org1", E164: "+2309", AllowedSources: []string{"127.0.0.1"}}}}
+	srv, p := setup(t, app)
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	sess, err := p.dua.Invite(ctx, sip.Uri{User: "2309", Host: p.target.Host, Port: p.target.Port}, p.offer("0"))
+	if err != nil {
+		t.Fatalf("INVITE: %v", err)
+	}
+	if err := sess.WaitAnswer(ctx, sipgo.AnswerOptions{}); err == nil {
+		t.Fatal("a chamada foi atendida antes de o agente ficar pronto")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		found, answered := false, false
+		for _, e := range srv.Events(context.Background(), "org1", nil) {
+			found = found || e.Kind == "call_not_established"
+			answered = answered || e.Kind == "call_answered"
+		}
+		if answered {
+			t.Fatal("chamada cancelada apareceu como atendida")
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("o cancelamento não apareceu no diagnóstico")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	app.mu.Lock()
+	started := app.tr != nil
+	app.mu.Unlock()
+	if started {
+		t.Error("o agente começou numa chamada cancelada")
 	}
 }

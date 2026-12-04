@@ -652,6 +652,8 @@ func (p *Provider) connectLive(ctx context.Context, cfg voice.SessionConfig) (vo
 		"tools":               liveTools,
 		"tool_choice":         "auto",
 		"parallel_tool_calls": false,
+		// Fila prioritária da OpenAI nos pedidos delegados: menos espera até o Reasoner responder.
+		"service_tier": "priority",
 	}
 	if supportsReasoningEffort(delegationModel) {
 		responsesCfg["reasoning"] = map[string]any{
@@ -1151,6 +1153,23 @@ func (s *openAILiveSession) dispatch(data []byte) {
 			s.events <- voice.Event{Type: voice.EventProviderInfo, Info: map[string]any{
 				"kind": "provider_error", "code": errEv.Error.Code, "message": errEv.Error.Message, "param": errEv.Error.Param,
 			}}
+			// Conta sem acesso à fila prioritária: volta para a fila padrão mantendo o modelo.
+			if strings.Contains(errEv.Error.Param, "service_tier") || strings.Contains(errEv.Error.Message, "service_tier") {
+				s.events <- voice.Event{Type: voice.EventProviderInfo, Info: map[string]any{"kind": "delegation_service_tier_fallback"}}
+				_ = s.writeJSON(map[string]any{
+					"type":     "session.update",
+					"event_id": s.nextEventID("del_notier"),
+					"session": map[string]any{
+						"delegation": map[string]any{
+							"type": "responses",
+							"responses": map[string]any{
+								"service_tier": nil,
+							},
+						},
+					},
+				})
+				return
+			}
 			// Se o modelo selecionado não suportar reasoning.effort, remove reasoning mantendo o modelo
 			if strings.Contains(errEv.Error.Param, "reasoning") {
 				_ = s.writeJSON(map[string]any{
@@ -1217,8 +1236,9 @@ func (s *openAILiveSession) dispatch(data []byte) {
 					Arguments string `json:"arguments"`
 				} `json:"item"`
 				Response struct {
-					Model string `json:"model"`
-					Usage struct {
+					Model       string `json:"model"`
+					ServiceTier string `json:"service_tier"`
+					Usage       struct {
 						TotalTokens       int64 `json:"total_tokens"`
 						InputTokens       int64 `json:"input_tokens"`
 						OutputTokens      int64 `json:"output_tokens"`
@@ -1237,6 +1257,9 @@ func (s *openAILiveSession) dispatch(data []byte) {
 			if env.Event.Type == "response.completed" {
 				nowMS := time.Now().UnixMilli()
 				info := map[string]any{"kind": "delegation_completed", "model": env.Event.Response.Model}
+				if env.Event.Response.ServiceTier != "" {
+					info["service_tier"] = env.Event.Response.ServiceTier
+				}
 				if start := s.delegationStartAt.Load(); start > 0 {
 					info["elapsed_ms"] = nowMS - start
 					info["first_event_ms"] = s.delegationFirstEventAt.Load() - start
