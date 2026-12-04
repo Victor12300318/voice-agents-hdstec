@@ -11,7 +11,9 @@ var (
 func init() {
 	for i := 0; i < 256; i++ {
 		alawToMulaw[i] = EncodeMuLawSample(decodeALawSample(byte(i)))
-		mulawToAlaw[i] = encodeALawSample(DecodeMuLawSample(byte(i)))
+		// decodeMuLawSample direto: a tabela de DecodeMuLawSample é preenchida no init de
+		// mulaw.go, que roda depois deste (ordem alfabética dos arquivos).
+		mulawToAlaw[i] = encodeALawSample(decodeMuLawSample(byte(i)))
 	}
 }
 

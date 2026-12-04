@@ -372,6 +372,9 @@ func (s *Server) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 	s.calls[dlg.ID] = tr
 	s.mu.Unlock()
 
+	// RespondSDP só volta depois do ACK do PBX; o evento de atendimento sai antes, na ordem real.
+	s.emit(ev, "call_answered", false, 200, fmt.Sprintf(
+		"atendemos com %s; nosso áudio na porta UDP %d; o PBX anunciou áudio em %s", codecName(off.pt), port, off.addr))
 	if err := dlg.RespondSDP(buildAnswer(s.cfg.PublicIP, port, tr.sessID, off)); err != nil {
 		s.emit(ev, "call_not_established", true, 0,
 			"atendemos (200 OK) mas o PBX não confirmou (sem ACK) ou cancelou: "+err.Error()+
@@ -381,8 +384,6 @@ func (s *Server) onInvite(req *sip.Request, tx sip.ServerTransaction) {
 		_ = tr.Close("não estabelecida")
 		return
 	}
-	s.emit(ev, "call_answered", false, 200, fmt.Sprintf(
-		"atendida com %s; nosso áudio na porta UDP %d; o PBX anunciou áudio em %s", codecName(off.pt), port, off.addr))
 	go tr.watchRTP()
 
 	go func() {
