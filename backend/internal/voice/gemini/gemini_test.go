@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -147,4 +148,24 @@ func TestLivePhoneAudioWhileToolResultIsSent(t *testing.T) {
 func TestGeminiCatalogCompliance(t *testing.T) {
 	p := &Provider{}
 	voice.VerifyCatalogCompliance(t, p.Catalog())
+}
+
+// A biblioteca de vozes de verdade: milhares de vozes prontas, com as de pt-BR entre elas.
+func TestLiveVoiceLibrary(t *testing.T) {
+	key := os.Getenv("TEST_GEMINI_API_KEY")
+	if key == "" {
+		t.Skip("TEST_GEMINI_API_KEY não definido")
+	}
+	vs, err := fetchVoiceLibrary(context.Background(), http.DefaultClient, voiceLibraryURL, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptBR := voice.FilterLibrary(vs, voice.LibraryFilter{Language: "pt-BR"})
+	t.Logf("vozes=%d pt-BR=%d", len(vs), len(ptBR))
+	if len(vs) < 1000 || len(ptBR) == 0 {
+		t.Fatalf("biblioteca incompleta: %d vozes, %d em pt-BR", len(vs), len(ptBR))
+	}
+	if _, ok := voice.FindLibraryVoice(vs, "kore"); !ok {
+		t.Error("as vozes clássicas também constam na biblioteca")
+	}
 }

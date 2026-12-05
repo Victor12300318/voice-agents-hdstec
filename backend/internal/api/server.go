@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /api/providers", protected(s.listProviders))
 	mux.Handle("POST /api/voices/preview", protected(s.previewVoice))
+	mux.Handle("GET /api/voices/library", protected(s.listVoiceLibrary))
 	mux.Handle("GET /api/agents", protected(s.listAgents))
 	mux.Handle("POST /api/agents", protected(s.createAgent))
 	mux.Handle("GET /api/agents/{id}", protected(s.getAgent))

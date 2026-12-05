@@ -35,6 +35,7 @@ var apiCatalog = []apiRoute{
 
 	{"GET", "/api/agents", "Lista os agentes."},
 	{"POST", "/api/agents", "Cria agente. Body: name, provider, model, voice, language, system_prompt, first_message."},
+	{"GET", "/api/voices/library", "Busca na biblioteca de vozes do provider (vozes prontas do Gemini 4 Live). Query: provider, language (pt-BR, ou prefixo como en), gender (female|male), pitch (low|medium|high), context, q (texto livre, aceita português), id (uma voz), limit, offset. Devolve total, voices e facets com os valores de cada filtro."},
 	{"GET", "/api/agents/{id}", "Agente completo (prompt, system_tools_config, tools, branch atual). Query: branch_id para ler o rascunho de uma branch."},
 	{"PUT", "/api/agents/{id}", "Salva o rascunho. Body completo: name, description, active, provider, model, voice, language, timezone, system_prompt, first_message, first_message_interruptible, max_duration_seconds, recording_enabled, variables, initiation_webhook_url, initiation_webhook_timeout_ms, system_tools, system_tools_config, tools. Leia o GET antes e devolva tudo. Query: branch_id em agentes versionados."},
 	{"PATCH", "/api/agents/{id}", "Altera só os campos enviados do rascunho (mesmos nomes do PUT), mantendo o resto. Ex.: {\"tools\": [\"tool_...\"]} liga ferramentas ao agente sem reenviar o prompt. A lista enviada substitui a atual. Query: branch_id em agentes versionados."},

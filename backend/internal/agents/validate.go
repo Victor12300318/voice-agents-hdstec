@@ -34,6 +34,40 @@ var SystemTools = []string{
 	"jev_guardian",
 }
 
+// ResolveVoice confere a voz contra o Catalog do provider e, se ele tiver uma, contra a biblioteca
+// de vozes. Devolve o ID na grafia do provider e, quando a voz não pode ser usada, o motivo.
+//
+// Voz errada não falha na conexão: o provider aceita a sessão e a derruba na primeira fala, ou
+// (nos modelos que não usam a biblioteca) troca a voz em silêncio. Por isso, na dúvida, recusa.
+func ResolveVoice(p voice.Provider, model, id string) (canonical string, problem string) {
+	id = strings.TrimSpace(id)
+	cat := p.Catalog()
+	for _, v := range cat.Voices {
+		if strings.EqualFold(v.ID, id) {
+			return v.ID, ""
+		}
+	}
+	lib, ok := p.(voice.VoiceLibrarian)
+	if !ok || id == "" {
+		return id, fmt.Sprintf("voz %q não existe em %s", id, cat.Label)
+	}
+	voices, loaded := lib.LibraryVoices()
+	v, found := voice.FindLibraryVoice(voices, id)
+	switch {
+	case found:
+		for _, m := range lib.LibraryModels() {
+			if m == model {
+				return v.ID, ""
+			}
+		}
+		return v.ID, fmt.Sprintf("a voz %q é da biblioteca de vozes e só funciona com %s; troque o modelo ou escolha uma voz clássica",
+			v.Name, strings.Join(lib.LibraryModels(), ", "))
+	case !loaded:
+		return id, fmt.Sprintf("a biblioteca de vozes de %s ainda não carregou; tente de novo em instantes", cat.Label)
+	}
+	return id, fmt.Sprintf("voz %q não existe em %s", id, cat.Label)
+}
+
 // ValidateDraft checa formato ao salvar. Compatibilidade com o provider é checada só no Publish,
 // para permitir trocar o provider e ajustar modelo/voz depois.
 func ValidateDraft(u *store.AgentUpdate, reg *voice.Registry) []string {
@@ -48,8 +82,11 @@ func ValidateDraft(u *store.AgentUpdate, reg *voice.Registry) []string {
 		add("descrição: máx. 500 caracteres")
 	}
 	if u.Provider != "" {
-		if _, err := reg.Get(u.Provider); err != nil {
+		if p, err := reg.Get(u.Provider); err != nil {
 			add("provider desconhecido: %s", u.Provider)
+		} else if canonical, problem := ResolveVoice(p, u.Model, u.Voice); problem == "" {
+			// Guarda a voz na grafia do provider ("kore" -> "Kore"); voz incompatível só barra o Publish.
+			u.Voice = canonical
 		}
 	}
 	if _, err := time.LoadLocation(u.Timezone); err != nil || u.Timezone == "" {
@@ -339,8 +376,8 @@ func ValidatePublish(cfg store.AgentConfig, reg *voice.Registry) []string {
 		if !cat.HasModel(cfg.Model) {
 			add("modelo %q não existe em %s", cfg.Model, cat.Label)
 		}
-		if !cat.HasVoice(cfg.Voice) {
-			add("voz %q não existe em %s", cfg.Voice, cat.Label)
+		if _, problem := ResolveVoice(p, cfg.Model, cfg.Voice); problem != "" {
+			add("%s", problem)
 		}
 		if !cat.HasLanguage(cfg.Language) {
 			add("idioma %q não suportado por %s", cfg.Language, cat.Label)

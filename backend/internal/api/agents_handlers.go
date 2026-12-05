@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,7 +20,7 @@ import (
 	"voiceagent/internal/voice"
 )
 
-var voicePreviewCache sync.Map
+var voicePreviewCache = &previewCache{max: 200}
 
 func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Voices.Catalogs())
@@ -936,6 +935,7 @@ func (s *Server) testInitiationWebhook(w http.ResponseWriter, r *http.Request) {
 func (s *Server) previewVoice(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Provider string `json:"provider"`
+		Model    string `json:"model"`
 		Voice    string `json:"voice"`
 		Language string `json:"language"`
 	}
@@ -970,17 +970,31 @@ func (s *Server) previewVoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cat := prov.Catalog()
-	cacheKey := fmt.Sprintf("%s:%s:%s", cat.Provider, req.Voice, req.Language)
-	if cached, ok := voicePreviewCache.Load(cacheKey); ok {
-		wavBytes := cached.([]byte)
+	modelID := defaultOf(cat.Models)
+	if cat.HasModel(req.Model) {
+		modelID = req.Model
+	}
+	// A amostra precisa ser da voz pedida: voz que o modelo não fala é recusada aqui, em vez de
+	// tocar outra no lugar.
+	isCatalogVoice := false
+	for _, v := range cat.Voices {
+		isCatalogVoice = isCatalogVoice || strings.EqualFold(v.ID, req.Voice)
+	}
+	canonical, problem := agents.ResolveVoice(prov, modelID, req.Voice)
+	if problem != "" {
+		writeError(w, http.StatusUnprocessableEntity, problem)
+		return
+	}
+	req.Voice = canonical
+	cacheKey := fmt.Sprintf("%s:%s:%s:%s", cat.Provider, modelID, req.Voice, req.Language)
+	if wavBytes, ok := voicePreviewCache.get(cacheKey); ok {
 		w.Header().Set("Content-Type", "audio/wav")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(wavBytes)
 		return
 	}
 
-	modelID := defaultOf(cat.Models)
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 
 	sess, err := prov.Connect(ctx, voice.SessionConfig{
@@ -996,12 +1010,17 @@ func (s *Server) previewVoice(w http.ResponseWriter, r *http.Request) {
 	defer sess.Close()
 
 	prompt := fmt.Sprintf("Diga apenas esta frase curta em português do Brasil: \"Olá! Eu sou a voz %s, pronta para atender seus clientes com clareza e naturalidade.\"", req.Voice)
+	if !isCatalogVoice {
+		// As vozes da biblioteca têm IDs técnicos (pt-br-concierge-9), que não se falam.
+		prompt = "Diga apenas esta frase curta em português do Brasil: \"Olá! Esta é uma amostra da minha voz, pronta para atender seus clientes com clareza e naturalidade.\""
+	}
 	if err := sess.SendText(prompt); err != nil {
 		writeError(w, http.StatusBadGateway, "falha ao solicitar amostra de voz: "+err.Error())
 		return
 	}
 
 	var pcmBuf bytes.Buffer
+	var closedErr error
 	for {
 		select {
 		case ev, ok := <-sess.Events():
@@ -1010,7 +1029,10 @@ func (s *Server) previewVoice(w http.ResponseWriter, r *http.Request) {
 			}
 			if ev.Type == voice.EventAudio && len(ev.Audio) > 0 {
 				pcmBuf.Write(ev.Audio)
-			} else if ev.Type == voice.EventTurnComplete || ev.Type == voice.EventClosed {
+			} else if ev.Type == voice.EventTurnComplete {
+				goto done
+			} else if ev.Type == voice.EventClosed {
+				closedErr = ev.Err
 				goto done
 			}
 		case <-ctx.Done():
@@ -1019,6 +1041,11 @@ func (s *Server) previewVoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 done:
+	if closedErr != nil {
+		// O provider derrubou a sessão no meio (voz recusada, por exemplo): não vale como amostra.
+		writeError(w, http.StatusBadGateway, "o provedor não gerou a amostra desta voz")
+		return
+	}
 	if pcmBuf.Len() == 0 {
 		writeError(w, http.StatusGatewayTimeout, "nenhum áudio retornado para a amostra")
 		return
@@ -1029,7 +1056,7 @@ done:
 		sampleRate = 24000
 	}
 	wavBytes := buildPCM16WAV(pcmBuf.Bytes(), sampleRate)
-	voicePreviewCache.Store(cacheKey, wavBytes)
+	voicePreviewCache.put(cacheKey, wavBytes)
 
 	w.Header().Set("Content-Type", "audio/wav")
 	w.WriteHeader(http.StatusOK)

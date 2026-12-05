@@ -74,7 +74,9 @@ var languages = []voice.Option{
 }
 
 type Provider struct {
-	client *genai.Client
+	client  *genai.Client
+	apiKey  string
+	library voiceLibrary
 }
 
 func New(ctx context.Context, apiKey string) (*Provider, error) {
@@ -85,7 +87,9 @@ func New(ctx context.Context, apiKey string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{client: c}, nil
+	p := &Provider{client: c, apiKey: strings.TrimSpace(apiKey)}
+	go p.keepVoiceLibrary(ctx)
+	return p, nil
 }
 
 func (p *Provider) Catalog() voice.Catalog {
