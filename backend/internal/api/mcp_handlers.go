@@ -37,6 +37,7 @@ var apiCatalog = []apiRoute{
 	{"POST", "/api/agents", "Cria agente. Body: name, provider, model, voice, language, system_prompt, first_message."},
 	{"GET", "/api/agents/{id}", "Agente completo (prompt, system_tools_config, tools, branch atual). Query: branch_id para ler o rascunho de uma branch."},
 	{"PUT", "/api/agents/{id}", "Salva o rascunho. Body completo: name, description, active, provider, model, voice, language, timezone, system_prompt, first_message, first_message_interruptible, max_duration_seconds, recording_enabled, variables, initiation_webhook_url, initiation_webhook_timeout_ms, system_tools, system_tools_config, tools. Leia o GET antes e devolva tudo. Query: branch_id em agentes versionados."},
+	{"PATCH", "/api/agents/{id}", "Altera só os campos enviados do rascunho (mesmos nomes do PUT), mantendo o resto. Ex.: {\"tools\": [\"tool_...\"]} liga ferramentas ao agente sem reenviar o prompt. A lista enviada substitui a atual. Query: branch_id em agentes versionados."},
 	{"POST", "/api/agents/{id}/publish", "Publica o rascunho como nova versão (afeta chamadas reais). Body: branch_id, commit_message."},
 	{"GET", "/api/agents/{id}/versions", "Versões publicadas do agente."},
 	{"GET", "/api/agents/{id}/versions/{version_id}/compare", "Snapshot de uma versão e da versão de comparação. Query: with=previous (padrão), live ou o id de outra versão. Grande: use fields."},

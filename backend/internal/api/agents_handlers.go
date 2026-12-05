@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"fmt"
 	"net/http"
 	"strings"
@@ -118,6 +119,22 @@ func applySnapshotToAgent(a *store.Agent, snap store.AgentConfig) {
 	if b, err := json.Marshal(snap.Tools); err == nil {
 		a.Tools = b
 	}
+}
+
+// updateFromAgent monta, a partir do rascunho atual, o corpo que o PUT receberia.
+func updateFromAgent(a store.Agent) store.AgentUpdate {
+	u := store.AgentUpdate{
+		Name: a.Name, Description: a.Description, Active: a.Active, Provider: a.Provider, Model: a.Model,
+		Voice: a.Voice, Language: a.Language, Timezone: a.Timezone, SystemPrompt: a.SystemPrompt,
+		FirstMessage: a.FirstMessage, FirstMessageInterruptible: a.FirstMessageInterruptible,
+		MaxDurationSeconds: a.MaxDurationSeconds, RecordingEnabled: a.RecordingEnabled,
+		InitiationWebhookURL: a.InitiationWebhookURL, InitiationWebhookTimeout: a.InitiationWebhookTimeout,
+	}
+	_ = json.Unmarshal(a.Variables, &u.Variables)
+	_ = json.Unmarshal(a.SystemTools, &u.SystemTools)
+	_ = json.Unmarshal(a.SystemToolsConfig, &u.SystemToolsConfig)
+	_ = json.Unmarshal(a.Tools, &u.Tools)
+	return u
 }
 
 // loadAgent resolve {id} dentro da Organization do User; responde 404 se não achar.
@@ -261,6 +278,32 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var u store.AgentUpdate
+	if r.Method == http.MethodPatch {
+		// PATCH: parte do rascunho atual e troca só os campos enviados no corpo.
+		if strings.TrimSpace(r.URL.Query().Get("version_id")) != "" {
+			writeError(w, http.StatusBadRequest, "version_id não se aplica a uma alteração")
+			return
+		}
+		d, err := s.detail(r, a)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		// Mescla no nível dos campos: o que veio no corpo substitui o campo inteiro do rascunho.
+		merged := map[string]json.RawMessage{}
+		base, _ := json.Marshal(updateFromAgent(d.Agent))
+		_ = json.Unmarshal(base, &merged)
+		patch := map[string]json.RawMessage{}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&patch); err != nil {
+			writeError(w, http.StatusBadRequest, "JSON inválido: "+err.Error())
+			return
+		}
+		for k, v := range patch {
+			merged[k] = v
+		}
+		body, _ := json.Marshal(merged)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	if !decode(w, r, &u) {
 		return
 	}

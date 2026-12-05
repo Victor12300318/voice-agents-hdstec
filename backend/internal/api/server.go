@@ -56,6 +56,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/agents", protected(s.createAgent))
 	mux.Handle("GET /api/agents/{id}", protected(s.getAgent))
 	mux.Handle("PUT /api/agents/{id}", protected(s.updateAgent))
+	mux.Handle("PATCH /api/agents/{id}", protected(s.updateAgent))
 	mux.Handle("POST /api/agents/{id}/publish", protected(s.publishAgent))
 	mux.Handle("GET /api/agents/{id}/versions", protected(s.listVersions))
 	mux.Handle("GET /api/agents/{id}/versions/{version_id}/compare", protected(s.compareVersion))
