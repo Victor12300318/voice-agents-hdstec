@@ -308,14 +308,7 @@ func (p *Provider) Connect(ctx context.Context, cfg voice.SessionConfig) (voice.
 						"language": langCode,
 						"prompt":   "Conversa telefônica em português do Brasil (pt-BR). Palavras frequentes: Sim, Não, Pode sim, Já, Tudo bem, Trabalho, Dia a dia, WhatsApp, Redes sociais, CPF, Gigas, Internet, Plano, TIM.",
 					},
-					"turn_detection": map[string]any{
-						"type":                "server_vad",
-						"threshold":           0.55,
-						"prefix_padding_ms":   300,
-						"silence_duration_ms": 500,
-						"create_response":     true,
-						"interrupt_response":  true,
-					},
+					// Sem turn_detection: a OpenAI gerencia os turnos com o padrão dela (server_vad).
 				},
 				"output": map[string]any{
 					"format": map[string]any{
@@ -562,7 +555,7 @@ Regras de fala e condução (Português do Brasil):
 - The caller is still mid-dictation of a CPF or number sequence.
 
 While work is running:
-- Acknowledge the wait at most once briefly (e.g., "Só um instante enquanto verifico.") and give the caller quiet room. Do NOT repeat "vou verificar" twice and do NOT invent results while waiting.
+` + liveWaitRule + `
 
 Results:
 - Relay the reasoner's exact question or verified facts naturally in one or two short sentences. Never claim a lookup, boleto send, or action succeeded unless the reasoner confirmed it.`)
@@ -608,6 +601,18 @@ func openAILiveTools(tools []voice.ToolSpec, proceduresOnDemand bool) []map[stri
 	}
 	return openAITools(filtered)
 }
+
+// liveWaitRule orienta o que o Speaker diz enquanto o Reasoner trabalha. Com a confirmação pedida
+// na hora (liveAckDelayMS = 0), ela precisa ser curta e emendar na resposta: um "só um instante" a
+// cada turno soa artificial e atrasa a resposta de verdade.
+var liveWaitRule = `- Acknowledge at most once, with one or two words that lead straight into the answer (e.g., "Certo.", "Entendi."). Then stay quiet until the result arrives.
+- Say a waiting line such as "Só um instante." only when your instructions name that case (for example a CPF, address or registration lookup). Never say it for a simple next question.
+- Do NOT repeat acknowledgements and do NOT invent results while waiting.`
+
+// liveAckDelayMS é quanto o GPT-Live espera, depois de delegar ao Reasoner, para pedir a confirmação
+// falada ("Certo.", "Só um instante."). Zero é o padrão da OpenAI: a confirmação sai na hora.
+// Com 600 o primeiro som do Agent saía ~0,7 s mais tarde em todo turno delegado.
+var liveAckDelayMS = 0
 
 // connectLive estabelece uma sessão WebSocket no protocolo GPT-Live 1 (wss://api.openai.com/v1/live/sessions).
 func (p *Provider) connectLive(ctx context.Context, cfg voice.SessionConfig) (voice.Session, error) {
@@ -675,7 +680,7 @@ func (p *Provider) connectLive(ctx context.Context, cfg voice.SessionConfig) (vo
 		},
 		"delegation": map[string]any{
 			"type":                     "responses",
-			"acknowledgement_delay_ms": 600,
+			"acknowledgement_delay_ms": liveAckDelayMS,
 			"responses":                responsesCfg,
 		},
 	}
@@ -791,6 +796,15 @@ type openAILiveSession struct {
 	lastCallerDeltaAt        atomic.Int64
 	agentSpeaking            atomic.Bool
 	silentTailSent           atomic.Int32
+	// Linha do tempo do áudio enviado: quantos ms de áudio do Caller já foram para a OpenAI e a
+	// que horas. A OpenAI devolve cada trecho transcrito com a posição aproximada (end_ms) na linha
+	// do tempo da sessão; cruzando as duas sai, por turno, um diagnóstico de quanto o modelo demorou
+	// para ouvir e para responder (evento turn_timing). É aproximado: serve para comparar chamadas.
+	sentAudioMS  atomic.Int64
+	sentMarks    []sentMark // protegido por mu
+	turnEndMS    int64      // end_ms do último trecho transcrito do Caller (protegido por mu)
+	turnHeardLag int64      // quanto áudio já tinha sido enviado além desse end_ms quando ele chegou
+	turnPending  bool       // há fala do Caller ainda sem resposta falada do Agent
 	turnTimer                *time.Timer
 	speechTimer              *time.Timer
 	inRem                    []byte
@@ -799,6 +813,33 @@ type openAILiveSession struct {
 }
 
 func (s *openAILiveSession) FirstMessagePrimed() bool { return s.firstMessagePrimed }
+
+type sentMark struct{ audioMS, wallMS int64 }
+
+// noteAudioSent soma áudio enviado à linha do tempo e guarda um marco a cada ~100 ms.
+func (s *openAILiveSession) noteAudioSent(ms int64) {
+	total := s.sentAudioMS.Add(ms)
+	now := time.Now().UnixMilli()
+	s.mu.Lock()
+	if n := len(s.sentMarks); n == 0 || total-s.sentMarks[n-1].audioMS >= 100 {
+		s.sentMarks = append(s.sentMarks, sentMark{total, now})
+		if len(s.sentMarks) > 1200 { // ~2 min
+			s.sentMarks = append(s.sentMarks[:0], s.sentMarks[600:]...)
+		}
+	}
+	s.mu.Unlock()
+}
+
+// sentWallMS devolve a hora em que a posição audioMS da linha do tempo foi enviada (0 se já
+// saiu da janela guardada). Chamar com mu travado.
+func (s *openAILiveSession) sentWallMS(audioMS int64) int64 {
+	for i := len(s.sentMarks) - 1; i >= 0; i-- {
+		if s.sentMarks[i].audioMS <= audioMS {
+			return s.sentMarks[i].wallMS + (audioMS - s.sentMarks[i].audioMS)
+		}
+	}
+	return 0
+}
 
 func (s *openAILiveSession) ensureKeepalive() {
 	s.keepaliveOnce.Do(func() {
@@ -858,6 +899,7 @@ func (s *openAILiveSession) silenceKeepaliveLoop() {
 					"type":  "session.input_audio.append",
 					"audio": silenceFrame100msB64,
 				})
+				s.noteAudioSent(100)
 			}
 		}
 	}
@@ -872,6 +914,7 @@ func (s *openAILiveSession) primeAudioClock(frames int) {
 			"type":  "session.input_audio.append",
 			"audio": silenceFrame100msB64,
 		})
+		s.noteAudioSent(100)
 	}
 	if frames > 2 {
 		catchupMS := int64(frames-1) * 85
@@ -928,10 +971,12 @@ func (s *openAILiveSession) SendAudio(pcm16k []byte) error {
 	}
 	s.lastAudioAt.Store(time.Now().UnixMilli())
 	b64 := base64.StdEncoding.EncodeToString(pcm24k)
-	return s.writeJSON(map[string]string{
+	err := s.writeJSON(map[string]string{
 		"type":  "session.input_audio.append",
 		"audio": b64,
 	})
+	s.noteAudioSent(int64(len(pcm24k)) / 48) // PCM16 a 24 kHz: 48 bytes por ms
+	return err
 }
 
 func (s *openAILiveSession) SendText(text string) error {
@@ -1062,7 +1107,21 @@ func (s *openAILiveSession) dispatch(data []byte) {
 					s.firstOutputAudioReceived.Store(true)
 					s.silentTailSent.Store(0)
 					s.agentSpeaking.Store(true)
-					s.lastOutputAt.Store(time.Now().UnixMilli())
+					nowMS := time.Now().UnixMilli()
+					s.lastOutputAt.Store(nowMS)
+					s.mu.Lock()
+					if s.turnPending {
+						s.turnPending = false
+						info := map[string]any{"kind": "turn_timing", "heard_lag_ms": s.turnHeardLag}
+						if at := s.sentWallMS(s.turnEndMS); at > 0 {
+							// Do fim da fala do Caller (na hora em que saiu daqui) ao primeiro som do Agent.
+							info["response_ms"] = nowMS - at
+						}
+						s.mu.Unlock()
+						s.events <- voice.Event{Type: voice.EventProviderInfo, Info: info}
+					} else {
+						s.mu.Unlock()
+					}
 				}
 
 				s.events <- voice.Event{Type: voice.EventAudio, Audio: raw}
@@ -1094,8 +1153,16 @@ func (s *openAILiveSession) dispatch(data []byte) {
 	case "session.input_transcript.delta":
 		var ev struct {
 			Delta string `json:"delta"`
+			EndMS *int64 `json:"end_ms"`
 		}
 		if json.Unmarshal(data, &ev) == nil && ev.Delta != "" {
+			if ev.EndMS != nil && strings.TrimSpace(ev.Delta) != "" {
+				s.mu.Lock()
+				s.turnEndMS = *ev.EndMS
+				s.turnHeardLag = s.sentAudioMS.Load() - *ev.EndMS
+				s.turnPending = true
+				s.mu.Unlock()
+			}
 			// Só emite EventInterrupted com debounce de 800ms se o agente estiver realmente falando no momento.
 			// Um "ok", "uhum" ou "tá bom" do Caller enquanto o agente fala é só um sinal de que
 			// está ouvindo: não descarta o áudio já enviado, senão a fala do agente sai picotada.

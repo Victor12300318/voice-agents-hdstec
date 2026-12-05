@@ -4,6 +4,11 @@
 //
 //	go run ./cmd/siptest -server 31.97.251.104:5060 -number 990001
 //
+// Com -say, em vez de ficar em silêncio ele "fala" arquivos de áudio em sequência, um a cada vez
+// que o agente termina de falar, para testar uma conversa inteira (e medir a latência na gravação):
+//
+//	go run ./cmd/siptest -number 990001 -seconds 180 -say oi.ulaw,sim.ulaw
+//
 // O número precisa estar cadastrado como "SIP direto" com o IP público desta máquina liberado
 // (ou com usuário e senha, passados em -user e -pass).
 package main
@@ -45,6 +50,8 @@ func main() {
 	codec := flag.Int("codec", 0, "0 = PCMU, 8 = PCMA")
 	wav := flag.String("wav", "", "arquivo .wav para gravar o que o agente falou")
 	register := flag.Bool("register", false, "registrar antes de ligar, como um softphone (exige -user e -pass)")
+	say := flag.String("say", "", "arquivos G.711 crus (8 kHz, no codec da chamada), separados por vírgula, falados um por vez depois que o agente termina de falar")
+	sayPause := flag.Int("say-pause", 1500, "silêncio do agente, em ms, antes de falar o próximo arquivo de -say")
 	flag.Parse()
 	if *number == "" {
 		fmt.Println("informe -number")
@@ -197,9 +204,12 @@ func main() {
 	}
 	step(true, "chamada atendida (200 OK); áudio do servidor em %s:%d", aIP, aPort)
 
-	// 3. Áudio: envia silêncio a cada 20 ms e grava o que volta.
+	// 3. Áudio: envia silêncio (ou as falas de -say) a cada 20 ms e grava o que volta.
 	dst := &net.UDPAddr{IP: net.ParseIP(aIP), Port: aPort}
-	var frames, voiced atomic.Int64
+	var frames, voiced, lastVoiceMS atomic.Int64
+	callStart := time.Now()
+	var sayMu sync.Mutex
+	var sayQueue []byte
 	var recorded []byte
 	var recMu sync.Mutex
 	silence := byte(0xFF)
@@ -227,6 +237,9 @@ func main() {
 			if loud > len(payload)/2 {
 				voiced.Add(1)
 			}
+			if frameIsSpeech(payload, *codec) {
+				lastVoiceMS.Store(time.Since(callStart).Milliseconds())
+			}
 			recMu.Lock()
 			recorded = append(recorded, payload...)
 			recMu.Unlock()
@@ -243,6 +256,13 @@ func main() {
 		defer t.Stop()
 		for i := 0; ; i++ {
 			pkt[1] = byte(*codec)
+			sayMu.Lock()
+			n := copy(pkt[12:], sayQueue)
+			sayQueue = sayQueue[n:]
+			sayMu.Unlock()
+			for j := 12 + n; j < len(pkt); j++ {
+				pkt[j] = silence
+			}
 			binary.BigEndian.PutUint16(pkt[2:4], uint16(i))
 			binary.BigEndian.PutUint32(pkt[4:8], uint32(i*160))
 			binary.BigEndian.PutUint32(pkt[8:12], 0x1e77a9e5)
@@ -255,10 +275,46 @@ func main() {
 		}
 	}()
 
+	// Com -say: fala cada arquivo depois que o agente falou e ficou em silêncio por -say-pause.
+	sayDone := make(chan struct{})
+	if *say != "" {
+		go func() {
+			defer close(sayDone)
+			pause := int64(*sayPause)
+			waitAgent := func(since int64) {
+				deadline := time.Now().Add(25 * time.Second)
+				for time.Now().Before(deadline) {
+					time.Sleep(50 * time.Millisecond)
+					last, now := lastVoiceMS.Load(), time.Since(callStart).Milliseconds()
+					if last > since && now-last > pause {
+						return
+					}
+				}
+			}
+			waitAgent(0)
+			for _, path := range strings.Split(*say, ",") {
+				data, err := os.ReadFile(strings.TrimSpace(path))
+				if err != nil {
+					step(false, "ler %s: %v", path, err)
+					return
+				}
+				at := time.Since(callStart)
+				sayMu.Lock()
+				sayQueue = append(sayQueue, data...)
+				sayMu.Unlock()
+				dur := time.Duration(len(data)) * time.Second / 8000
+				fmt.Printf("        %6.1fs  falando %s (%.1f s)\n", at.Seconds(), path, dur.Seconds())
+				time.Sleep(dur)
+				waitAgent(time.Since(callStart).Milliseconds())
+			}
+		}()
+	}
+
 	serverHungUp := false
 	select {
 	case <-remoteBye:
 		serverHungUp = true
+	case <-sayDone:
 	case <-time.After(time.Duration(*seconds) * time.Second):
 	}
 	close(stopSend)
@@ -293,6 +349,24 @@ func main() {
 	default:
 		fmt.Println("RESULTADO: o SIP direto funciona de ponta a ponta (sinalização, áudio nos dois sentidos e agente falando).")
 	}
+}
+
+// frameIsSpeech diz se um quadro G.711 tem fala (e não silêncio ou ruído baixo): mais de um quarto
+// das amostras acima de ~100 em amplitude linear.
+func frameIsSpeech(payload []byte, codec int) bool {
+	loud := 0
+	for _, b := range payload {
+		var seg byte
+		if codec == 8 {
+			seg = ((b ^ 0x55) >> 4) & 7 // A-law
+		} else {
+			seg = (^b >> 4) & 7 // μ-law
+		}
+		if seg >= 2 {
+			loud++
+		}
+	}
+	return loud > len(payload)/4
 }
 
 func errSuffix(err error) string {
