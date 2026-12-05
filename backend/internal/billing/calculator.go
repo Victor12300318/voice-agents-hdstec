@@ -53,7 +53,7 @@ func Calculate(provider, model string, usage voice.Usage, durationMS int64) Cost
 	if usage.TotalTokens > 0 || usage.InputAudioTokens > 0 || usage.OutputAudioTokens > 0 {
 		switch {
 		case providerLower == "gemini_live" || strings.Contains(modelLower, "gemini"):
-			// Preços oficiais Gemini 3.8 Live / Gemini Live API (ai.google.dev/pricing):
+			// Preços oficiais do Gemini 4 Live e do 3.8 Live (os mesmos por token):
 			// Input Text: $0.75 / 1M
 			// Input Audio: $3.00 / 1M
 			// Output Text: $4.50 / 1M

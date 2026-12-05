@@ -73,9 +73,13 @@ const FALLBACK_CATALOGS: ProviderCatalog[] = [
     label: 'Google Gemini Live',
     models: [
       {
-        id: 'gemini-2.5-flash-native-audio',
-        label: 'Gemini 2.5 Flash Native Audio',
+        id: 'gemini-4-live',
+        label: 'Gemini 4 Live',
         default: true,
+      },
+      {
+        id: 'gemini-3.8-live',
+        label: 'Gemini 3.8 Live',
       },
       {
         id: 'gemini-3.8-live-extended-thinking',
@@ -1927,7 +1931,11 @@ export default function AgentEditor() {
                       <span className="font-semibold text-zinc-900 truncate">
                         {form.model.includes('extended-thinking')
                           ? 'Extended Thinking (Nível Médio)'
-                          : 'Personalidade padrão desativada'}
+                          : form.model === 'gemini-4-live' && form.system_tools_config?.thinking_level
+                            ? `Raciocínio em segundo plano (${
+                                form.system_tools_config.thinking_level === 'low' ? 'baixo' : 'médio'
+                              })`
+                            : 'Personalidade padrão desativada'}
                       </span>
                       <ChevronRight className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
                     </button>
@@ -2796,6 +2804,49 @@ export default function AgentEditor() {
                 })}
               </div>
             </div>
+
+            {form.model === 'gemini-4-live' && (
+              <div className="space-y-2 pt-4 border-t border-zinc-100 pb-4">
+                <div>
+                  <label className="block font-semibold text-zinc-900">Raciocínio em segundo plano</label>
+                  <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                    Desligado é o modo rápido, indicado para ligações. Com raciocínio o modelo pensa antes de
+                    responder tarefas de várias etapas: em alguns turnos a resposta leva alguns segundos e as
+                    ferramentas passam a rodar sem bloquear a fala.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: '', label: 'Desligado (rápido)' },
+                      { id: 'low', label: 'Baixo' },
+                      { id: 'medium', label: 'Médio' },
+                    ] as const
+                  ).map((opt) => {
+                    const cur = form.system_tools_config?.thinking_level || ''
+                    return (
+                      <button
+                        key={opt.id || 'off'}
+                        type="button"
+                        aria-pressed={cur === opt.id}
+                        onClick={() => {
+                          const nextCfg = { ...(form.system_tools_config || {}), thinking_level: opt.id }
+                          updateFormField({ system_tools_config: nextCfg })
+                          saveDraft({ system_tools_config: nextCfg })
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                          cur === opt.id
+                            ? 'bg-zinc-900 text-white border-zinc-900'
+                            : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
 
             {form.model.startsWith('gpt-live') && (
               <div className="space-y-3 pt-4 border-t border-zinc-100 pb-4">

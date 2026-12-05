@@ -433,6 +433,8 @@ export type SystemToolsConfig = {
   speaker_prompt?: string
   personality_packs?: string[]
   reasoning_effort?: string
+  /** Raciocínio em segundo plano do Gemini 4 Live: '' (rápido), 'low' ou 'medium'. */
+  thinking_level?: string
 }
 
 export type AgentVersionSummary = {

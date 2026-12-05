@@ -19,9 +19,14 @@ import (
 const ProviderID = "gemini_live"
 
 // Modelos Live com saída de áudio nativa (docs: ai.google.dev/gemini-api/docs/live-api/capabilities).
+// modelGemini4Live reúne numa só os dois modelos 3.8: responde rápido por padrão e raciocina em
+// segundo plano quando o Agent pede um nível de raciocínio (baixo, médio ou alto).
+const modelGemini4Live = "gemini-4-live"
+
 var models = []voice.Option{
-	{ID: "gemini-3.8-live", Label: "Gemini 3.8 Live", Description: "Padrão recomendado para voz de baixa latência", Default: true},
-	{ID: "gemini-3.8-live-extended-thinking", Label: "Gemini 3.8 Live Extended Thinking", Description: "Raciocínio contínuo em segundo plano (thinking) para interações e tools complexas"},
+	{ID: modelGemini4Live, Label: "Gemini 4 Live", Description: "Mais recente: detecção de fala ajustada para telefone e raciocínio em segundo plano opcional", Default: true},
+	{ID: "gemini-3.8-live", Label: "Gemini 3.8 Live", Description: "Geração anterior, voz de baixa latência"},
+	{ID: "gemini-3.8-live-extended-thinking", Label: "Gemini 3.8 Live Extended Thinking", Description: "Geração anterior, com raciocínio contínuo em segundo plano"},
 	{ID: "gemini-3.1-flash-live-preview", Label: "Gemini 3.1 Flash Live (preview, legado)"},
 }
 
@@ -121,31 +126,58 @@ func (p *Provider) Connect(ctx context.Context, cfg voice.SessionConfig) (voice.
 		InputAudioTranscription:  &genai.AudioTranscriptionConfig{},
 		OutputAudioTranscription: &genai.AudioTranscriptionConfig{},
 	}
-	if strings.Contains(cfg.Model, "extended-thinking") {
-		level := genai.ThinkingLevelMedium
-		switch strings.ToUpper(cfg.ThinkingLevel) {
-		case "LOW", "NONE", "MINIMAL":
-			level = genai.ThinkingLevelLow
-		case "HIGH", "XHIGH":
-			level = genai.ThinkingLevelHigh
-		}
-		conf.ThinkingConfig = &genai.ThinkingConfig{
-			ThinkingLevel: level,
-		}
+	level, thinking := thinkingLevel(cfg.Model, cfg.ThinkingLevel)
+	if thinking {
+		conf.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: level}
 	}
 	if len(cfg.Tools) > 0 {
-		conf.Tools = []*genai.Tool{{FunctionDeclarations: declarations(cfg.Model, cfg.Tools)}}
+		conf.Tools = []*genai.Tool{{FunctionDeclarations: declarations(cfg.Model, thinking, cfg.Tools)}}
 	}
 	s, err := p.client.Live.Connect(ctx, cfg.Model, conf)
 	if err != nil {
 		return nil, fmt.Errorf("gemini live connect: %w", err)
 	}
-	sess := &session{s: s, events: make(chan voice.Event, 256), startedTime: time.Now()}
+	sess := &session{s: s, events: make(chan voice.Event, 256), startedTime: time.Now(),
+		phone8k: cfg.TelephonyAudio && cfg.Model == modelGemini4Live}
 	go sess.readLoop()
 	return sess, nil
 }
 
-func declarations(model string, tools []voice.ToolSpec) []*genai.FunctionDeclaration {
+// thinkingLevel resolve o raciocínio em segundo plano do modelo.
+//   - gemini-4-live: só raciocina quando o Agent pede baixo, médio ou alto; sem nível (ou com
+//     "none"/"minimal") fica no modo rápido, que é o padrão do modelo.
+//   - gemini-3.8-live-extended-thinking: sempre raciocina (médio quando não há nível).
+//   - demais modelos: não aceitam nível.
+func thinkingLevel(model, level string) (genai.ThinkingLevel, bool) {
+	lv := strings.ToUpper(strings.TrimSpace(level))
+	switch {
+	case model == modelGemini4Live:
+		switch lv {
+		case "LOW":
+			return genai.ThinkingLevelLow, true
+		case "MEDIUM":
+			return genai.ThinkingLevelMedium, true
+		case "HIGH", "XHIGH":
+			return genai.ThinkingLevelHigh, true
+		}
+		return "", false
+	case strings.Contains(model, "extended-thinking"):
+		switch lv {
+		case "LOW", "NONE", "MINIMAL":
+			return genai.ThinkingLevelLow, true
+		case "HIGH", "XHIGH":
+			return genai.ThinkingLevelHigh, true
+		}
+		return genai.ThinkingLevelMedium, true
+	}
+	return "", false
+}
+
+func declarations(model string, thinking bool, tools []voice.ToolSpec) []*genai.FunctionDeclaration {
+	// Os modelos Live chamam Tools de forma assíncrona por padrão. No modo rápido pedimos o modo
+	// bloqueante, para o Agent esperar o resultado antes de responder. Com raciocínio em segundo
+	// plano a API só aceita chamadas assíncronas (bloqueante dá erro).
+	blocking := !thinking && (model == modelGemini4Live || strings.HasPrefix(model, "gemini-3.8-live"))
 	out := make([]*genai.FunctionDeclaration, 0, len(tools))
 	for _, t := range tools {
 		var schema map[string]any
@@ -169,15 +201,12 @@ func declarations(model string, tools []voice.ToolSpec) []*genai.FunctionDeclara
 			Description:          t.Description,
 			ParametersJsonSchema: schema,
 		}
-		// Gemini 3.8 Live usa chamadas assíncronas por padrão; pedimos o modo bloqueante
-		// para que o Agent espere o resultado da Tool antes de responder.
-		// Porém, gemini-3.8-live-extended-thinking exige NON_BLOCKING (chamadas assíncronas).
 		isTerminalSystemTool := t.Name == "transfer_to_agent" ||
 			t.Name == "transferir_agente" ||
 			t.Name == "encerrar_conversa" ||
 			t.Name == "end_call" ||
 			t.Name == "transferir_numero"
-		if strings.HasPrefix(model, "gemini-3.8-live") && !strings.Contains(model, "extended-thinking") && !isTerminalSystemTool {
+		if blocking && !isTerminalSystemTool {
 			d.Behavior = genai.BehaviorBlocking
 		}
 		out = append(out, d)
@@ -189,11 +218,20 @@ type session struct {
 	s      *genai.Session
 	events chan voice.Event
 
+	// sendMu serializa os envios: o SDK escreve direto no WebSocket, que não aceita escritas
+	// simultâneas (áudio do Caller e resultado de Tool saem de goroutines diferentes) e
+	// derruba o processo com "concurrent write to websocket connection".
+	sendMu sync.Mutex
+
 	mu                       sync.Mutex
 	closed                   bool
 	firstMessagePrimed       bool
 	startedTime              time.Time
 	firstOutputAudioReceived atomic.Bool
+	// phone8k: chamada telefônica no gemini-4-live. O áudio vai na taxa original da linha (8 kHz),
+	// que é quando o modelo usa a detecção de fala ajustada para telefone.
+	phone8k bool
+	rem16k  []byte // amostra de 16 kHz que sobrou sem par (protegido por sendMu)
 }
 
 func (s *session) FirstMessagePrimed() bool { return s.firstMessagePrimed }
@@ -217,13 +255,43 @@ func (s *session) SendAudio(pcm []byte) error {
 	if s.firstMessagePrimed && !s.firstOutputAudioReceived.Load() && time.Since(s.startedTime) < 2500*time.Millisecond {
 		pcm = make([]byte, len(pcm))
 	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	if s.phone8k {
+		// Só pares completos de amostras são reduzidos; o que sobra espera o próximo quadro, para a
+		// redução não trocar de fase no meio do áudio.
+		buf := append(s.rem16k, pcm...)
+		usable := len(buf) / 4 * 4
+		s.rem16k = append(s.rem16k[:0], buf[usable:]...)
+		if usable == 0 {
+			return nil
+		}
+		return s.s.SendRealtimeInput(genai.LiveRealtimeInput{
+			Audio: &genai.Blob{Data: halveRate(buf[:usable]), MIMEType: "audio/pcm;rate=8000"},
+		})
+	}
 	return s.s.SendRealtimeInput(genai.LiveRealtimeInput{
 		Audio: &genai.Blob{Data: pcm, MIMEType: "audio/pcm;rate=16000"},
 	})
 }
 
+// halveRate devolve o PCM16 de 16 kHz em 8 kHz, ficando com uma amostra a cada duas. O áudio de
+// telefone chega aqui já limitado à faixa de 4 kHz (foi reamostrado de 8 para 16 kHz), então
+// não precisa de filtro antes de descartar as amostras.
+func halveRate(pcm16k []byte) []byte {
+	n := len(pcm16k) / 4
+	out := make([]byte, n*2)
+	for i := 0; i < n; i++ {
+		out[i*2] = pcm16k[i*4]
+		out[i*2+1] = pcm16k[i*4+1]
+	}
+	return out
+}
+
 func (s *session) SendText(text string) error {
 	complete := true
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	return s.s.SendClientContent(genai.LiveClientContentInput{
 		Turns:        []*genai.Content{{Role: "user", Parts: []*genai.Part{{Text: text}}}},
 		TurnComplete: &complete,
@@ -231,6 +299,8 @@ func (s *session) SendText(text string) error {
 }
 
 func (s *session) SendToolResult(call voice.ToolCall, result map[string]any) error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	return s.s.SendToolResponse(genai.LiveToolResponseInput{
 		FunctionResponses: []*genai.FunctionResponse{{ID: call.ID, Name: call.Name, Response: result}},
 	})
@@ -242,6 +312,7 @@ func (s *session) Close() error {
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()
+	// Fecha o socket sem esperar sendMu: um envio travado não pode segurar o encerramento.
 	return s.s.Close()
 }
 

@@ -22,7 +22,7 @@ func connect(t *testing.T, cfg voice.SessionConfig) voice.Session {
 		t.Fatal(err)
 	}
 	if cfg.Model == "" {
-		cfg.Model = "gemini-3.8-live"
+		cfg.Model = modelGemini4Live
 	}
 	if cfg.Voice == "" {
 		cfg.Voice = "Kore"
@@ -101,6 +101,46 @@ func TestLiveCallsTool(t *testing.T) {
 	}
 	if calls[0].Args["cpf"] == nil {
 		t.Fatalf("argumento cpf ausente: %+v", calls[0].Args)
+	}
+}
+
+// Numa ligação o áudio do Caller continua chegando enquanto o resultado da Tool é enviado. Os dois
+// envios saem de goroutines diferentes e já derrubaram o processo ("concurrent write to websocket
+// connection"); aqui o áudio vai no caminho de telefone (8 kHz) do Gemini 4 Live.
+func TestLivePhoneAudioWhileToolResultIsSent(t *testing.T) {
+	s := connect(t, voice.SessionConfig{
+		TelephonyAudio: true,
+		SystemPrompt:   "Você é um atendente. Para consultar boletos, SEMPRE use a ferramenta consultar_boleto. Responda em português do Brasil.",
+		Tools: []voice.ToolSpec{{
+			Name:        "consultar_boleto",
+			Description: "Consulta o boleto em aberto de um cliente pelo CPF.",
+			Parameters:  []voice.Param{{Name: "cpf", Type: "string", Description: "CPF do cliente, só números", Required: true}},
+		}},
+	})
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		frame := make([]byte, 640) // 20 ms de silêncio em 16 kHz
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				_ = s.SendAudio(frame)
+			}
+		}
+	}()
+	if err := s.SendText("Meu CPF é 12345678900. Qual o valor do meu boleto em aberto?"); err != nil {
+		t.Fatal(err)
+	}
+	audio, transcript, calls := collect(t, s, func(c voice.ToolCall) map[string]any {
+		return map[string]any{"success": true, "data": map[string]any{"valor": "312,50", "vencimento": "10/10/2026"}}
+	})
+	t.Logf("calls=%+v áudio=%d transcrição=%q", calls, audio, transcript)
+	if len(calls) == 0 || calls[0].Name != "consultar_boleto" {
+		t.Fatalf("esperava chamada a consultar_boleto, veio %+v", calls)
 	}
 }
 

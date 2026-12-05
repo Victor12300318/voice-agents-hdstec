@@ -124,6 +124,10 @@ type SystemToolsConfig struct {
 	SpeakerPrompt      string                      `json:"speaker_prompt,omitempty"`
 	PersonalityPacks   []string                    `json:"personality_packs,omitempty"`
 	ReasoningEffort    string                      `json:"reasoning_effort,omitempty"`
+	// ThinkingLevel: raciocínio em segundo plano do Gemini 4 Live ("low", "medium" ou "high").
+	// Vazio = modo rápido. Separado de ReasoningEffort, que é do Reasoner do GPT-Live, para a
+	// troca de provider não ligar o raciocínio sem o usuário pedir.
+	ThinkingLevel      string                      `json:"thinking_level,omitempty"`
 }
 
 // AgentConfig é o que uma Agent Version congela (ADR 0002): tudo que é do Agent,

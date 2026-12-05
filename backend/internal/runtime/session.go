@@ -95,6 +95,19 @@ func (ps *preparedSession) cleanup() {
 	}
 }
 
+// thinkingLevelFor é o nível de raciocínio em segundo plano que vai para o provider. O Gemini 4
+// Live usa o campo próprio do Agent; só o modelo antigo de Extended Thinking continua lendo o
+// esforço do Reasoner, que era de onde ele vinha.
+func thinkingLevelFor(cfg store.AgentConfig) string {
+	if lv := strings.TrimSpace(cfg.SystemToolsConfig.ThinkingLevel); lv != "" {
+		return lv
+	}
+	if strings.Contains(cfg.Model, "extended-thinking") {
+		return cfg.SystemToolsConfig.ReasoningEffort
+	}
+	return ""
+}
+
 func (rt *Runtime) prepareSession(
 	ctx context.Context,
 	startedAt time.Time,
@@ -470,7 +483,8 @@ func (rt *Runtime) prepareSession(
 		ProceduresOnDemand: onDemandProcedures,
 		FirstMessage:       firstMessage,
 		DeferFirstMessage:  deferFirstMessage,
-		ThinkingLevel:      cfg.SystemToolsConfig.ReasoningEffort,
+		TelephonyAudio:     deferFirstMessage, // só chamadas telefônicas adiam a saudação
+		ThinkingLevel:      thinkingLevelFor(cfg),
 		Tools:              ps.toolSpecs,
 	})
 	if err != nil {
@@ -2215,6 +2229,8 @@ func (rt *Runtime) RunSessionWithOptions(
 							ReasonerPrompt:   childPrompt,
 							PersonalityPacks: targetCfg.SystemToolsConfig.PersonalityPacks,
 							SkillSummaries:   childSkillSummaries,
+							ThinkingLevel:    thinkingLevelFor(targetCfg),
+							TelephonyAudio:   direction == "inbound" || direction == "outbound",
 							Tools:            childToolSpecs,
 						})
 						if err != nil {

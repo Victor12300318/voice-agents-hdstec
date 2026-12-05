@@ -72,6 +72,9 @@ type SessionConfig struct {
 	ProceduresOnDemand bool
 	FirstMessage       string
 	DeferFirstMessage  bool
+	// TelephonyAudio: o áudio do Caller vem de uma linha telefônica (faixa estreita, 8 kHz na
+	// origem), mesmo chegando ao provider na InputSampleRate.
+	TelephonyAudio bool
 	ThinkingLevel      string // "low" | "medium" | "high"
 	Tools              []ToolSpec
 }
