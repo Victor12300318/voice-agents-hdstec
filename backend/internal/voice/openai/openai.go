@@ -606,7 +606,7 @@ func openAILiveTools(tools []voice.ToolSpec, proceduresOnDemand bool) []map[stri
 // na hora (liveAckDelayMS = 0), ela precisa ser curta e emendar na resposta: um "só um instante" a
 // cada turno soa artificial e atrasa a resposta de verdade.
 var liveWaitRule = `- Acknowledge at most once, with one or two words that lead straight into the answer (e.g., "Certo.", "Entendi."). Then stay quiet until the result arrives.
-- Say a waiting line such as "Só um instante." only when your instructions name that case (for example a CPF, address or registration lookup). Never say it for a simple next question.
+- Say a waiting line such as "Só um instante." only when the request needs a lookup or an action in a system (checking a CPF, an address, a registration or other data, sending something), or when your instructions name that case. Never say it when the caller only answered a simple question.
 - Do NOT repeat acknowledgements and do NOT invent results while waiting.`
 
 // liveAckDelayMS é quanto o GPT-Live espera, depois de delegar ao Reasoner, para pedir a confirmação
