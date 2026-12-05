@@ -63,7 +63,7 @@ type LibraryFacet struct {
 // LibraryFacets são os valores disponíveis para cada filtro.
 type LibraryFacets struct {
 	Languages []LibraryFacet `json:"languages"` // sobre a biblioteca inteira
-	Genders   []LibraryFacet `json:"genders"`   // estes três, só entre as vozes do idioma escolhido
+	Genders   []LibraryFacet `json:"genders"`   // estes três, entre as vozes que atendem aos outros filtros
 	Pitches   []LibraryFacet `json:"pitches"`
 	Contexts  []LibraryFacet `json:"contexts"`
 }
@@ -134,44 +134,46 @@ func searchText(v LibraryVoice) string {
 	return foldText(strings.Join(parts, " "))
 }
 
+// matchVoice diz se a voz atende ao filtro; words são as palavras da busca, já normalizadas.
+func matchVoice(v LibraryVoice, f LibraryFilter, words []string) bool {
+	if !languageMatches(v.Language, f.Language) {
+		return false
+	}
+	if f.Gender != "" && !strings.EqualFold(v.Gender, f.Gender) {
+		return false
+	}
+	if f.Pitch != "" && !strings.EqualFold(v.Pitch, f.Pitch) {
+		return false
+	}
+	if f.Context != "" {
+		found := false
+		for _, c := range voiceContexts(v) {
+			found = found || strings.EqualFold(c, f.Context)
+		}
+		if !found {
+			return false
+		}
+	}
+	if len(words) > 0 {
+		text := searchText(v)
+		for _, w := range words {
+			if !strings.Contains(text, w) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // FilterLibrary devolve as vozes que atendem ao filtro, ordenadas por idioma e nome ("Advisor 2"
 // antes de "Advisor 10").
 func FilterLibrary(vs []LibraryVoice, f LibraryFilter) []LibraryVoice {
 	words := strings.Fields(foldText(f.Query))
 	out := make([]LibraryVoice, 0, 64)
 	for _, v := range vs {
-		if !languageMatches(v.Language, f.Language) {
-			continue
+		if matchVoice(v, f, words) {
+			out = append(out, v)
 		}
-		if f.Gender != "" && !strings.EqualFold(v.Gender, f.Gender) {
-			continue
-		}
-		if f.Pitch != "" && !strings.EqualFold(v.Pitch, f.Pitch) {
-			continue
-		}
-		if f.Context != "" {
-			found := false
-			for _, c := range voiceContexts(v) {
-				found = found || strings.EqualFold(c, f.Context)
-			}
-			if !found {
-				continue
-			}
-		}
-		if len(words) > 0 {
-			text := searchText(v)
-			all := true
-			for _, w := range words {
-				if !strings.Contains(text, w) {
-					all = false
-					break
-				}
-			}
-			if !all {
-				continue
-			}
-		}
-		out = append(out, v)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Language != out[j].Language {
@@ -201,23 +203,26 @@ func splitTrailingNumber(s string) (string, int) {
 	return strings.ToLower(strings.TrimSpace(s[:i])), n
 }
 
-// BuildLibraryFacets conta os valores de cada filtro. Idiomas contam na biblioteca inteira; os
-// demais, entre as vozes do idioma escolhido.
-func BuildLibraryFacets(vs []LibraryVoice, language string) LibraryFacets {
+// BuildLibraryFacets conta os valores de cada filtro. Idiomas contam na biblioteca inteira; cada
+// um dos demais conta entre as vozes que atendem aos OUTROS filtros, para a lista só oferecer
+// combinações que existem (com "masculina" escolhido, o tom "agudo" some se não houver nenhuma).
+func BuildLibraryFacets(vs []LibraryVoice, f LibraryFilter) LibraryFacets {
+	words := strings.Fields(foldText(f.Query))
+	noGender, noPitch, noContext := f, f, f
+	noGender.Gender, noPitch.Pitch, noContext.Context = "", "", ""
 	langs, genders, pitches, contexts := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for _, v := range vs {
 		langs[v.Language]++
-		if !languageMatches(v.Language, language) {
-			continue
-		}
-		if v.Gender != "" {
+		if v.Gender != "" && matchVoice(v, noGender, words) {
 			genders[strings.ToLower(v.Gender)]++
 		}
-		if v.Pitch != "" {
+		if v.Pitch != "" && matchVoice(v, noPitch, words) {
 			pitches[strings.ToLower(v.Pitch)]++
 		}
-		for _, c := range voiceContexts(v) {
-			contexts[c]++
+		if matchVoice(v, noContext, words) {
+			for _, c := range voiceContexts(v) {
+				contexts[c]++
+			}
 		}
 	}
 	return LibraryFacets{Languages: sortedFacets(langs), Genders: sortedFacets(genders), Pitches: sortedFacets(pitches), Contexts: sortedFacets(contexts)}

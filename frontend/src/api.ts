@@ -35,6 +35,32 @@ export type Option = {
   default?: boolean
 }
 
+/** Voz da biblioteca estendida de um provider (vozes prontas do Gemini 4 Live). */
+export type LibraryVoice = {
+  id: string
+  name: string
+  language: string
+  region?: string
+  accent?: string
+  persona?: string
+  context?: string
+  gender?: string
+  pitch?: string
+  description?: string
+}
+
+export type VoiceFacet = { id: string; count: number }
+
+export type VoiceLibraryResponse = {
+  /** false enquanto o servidor ainda não carregou a biblioteca do provider. */
+  loaded: boolean
+  /** Modelos que falam com as vozes da biblioteca. */
+  models: string[]
+  total: number
+  voices: LibraryVoice[]
+  facets: { languages: VoiceFacet[]; genders: VoiceFacet[]; pitches: VoiceFacet[]; contexts: VoiceFacet[] }
+}
+
 export type ProviderCatalog = {
   provider: string
   label: string

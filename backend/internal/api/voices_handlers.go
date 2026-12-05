@@ -47,12 +47,13 @@ func (s *Server) listVoiceLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	language := strings.TrimSpace(q.Get("language"))
-	matched := voice.FilterLibrary(all, voice.LibraryFilter{
-		Language: language, Gender: q.Get("gender"), Pitch: q.Get("pitch"), Context: q.Get("context"), Query: q.Get("q"),
-	})
+	filter := voice.LibraryFilter{
+		Language: strings.TrimSpace(q.Get("language")), Gender: q.Get("gender"), Pitch: q.Get("pitch"),
+		Context: q.Get("context"), Query: q.Get("q"),
+	}
+	matched := voice.FilterLibrary(all, filter)
 	out.Total = len(matched)
-	out.Facets = voice.BuildLibraryFacets(all, language)
+	out.Facets = voice.BuildLibraryFacets(all, filter)
 
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 {

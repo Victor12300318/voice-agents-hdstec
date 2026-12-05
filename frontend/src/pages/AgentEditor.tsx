@@ -16,6 +16,7 @@ import PostCallPanel from '../components/PostCallPanel'
 import BrandLogo from '../components/BrandLogo'
 import ConversationFlowPanel from '../components/ConversationFlowPanel'
 import CallLimitsPanel from '../components/CallLimitsPanel'
+import VoiceLibraryBrowser, { languageLabel, voiceTraits } from '../components/VoiceLibraryBrowser'
 import { ConversationHistory } from './Conversations'
 import { AnimatePresence, motion } from 'motion/react'
 import { haptic, springTabPill, transitionPage } from '../components/motion'
@@ -29,6 +30,8 @@ import {
   type KnowledgeBase,
   type ProviderCatalog,
   type Conversation,
+  type LibraryVoice,
+  type VoiceLibraryResponse,
 } from '../api'
 import { AudioPlayer, AudioRecorder } from '../audio'
 import {
@@ -434,6 +437,34 @@ export default function AgentEditor() {
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null)
   const [loadingVoiceId, setLoadingVoiceId] = useState<string | null>(null)
   const [voiceSearch, setVoiceSearch] = useState('')
+  const [voiceTab, setVoiceTab] = useState<'library' | 'classic'>('library')
+  const [voicePreviewError, setVoicePreviewError] = useState('')
+  // Dados da voz escolhida quando ela é da biblioteca (não está nas vozes fixas do catálogo).
+  const [libraryVoiceInfo, setLibraryVoiceInfo] = useState<LibraryVoice | null>(null)
+
+  useEffect(() => {
+    const voiceId = form?.voice
+    const provider = form?.provider
+    if (!voiceId || !provider) return
+    const cat = catalogs.find((c) => provider.includes(c.provider) || c.provider.includes(provider))
+    if (!cat || cat.voices.some((v) => v.id.toLowerCase() === voiceId.toLowerCase())) {
+      setLibraryVoiceInfo(null)
+      return
+    }
+    let cancelled = false
+    api<VoiceLibraryResponse>(
+      `/api/voices/library?provider=${encodeURIComponent(cat.provider)}&id=${encodeURIComponent(voiceId)}`,
+    )
+      .then((r) => {
+        if (!cancelled) setLibraryVoiceInfo(r.voices[0] || null)
+      })
+      .catch(() => {
+        if (!cancelled) setLibraryVoiceInfo(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [form?.voice, form?.provider, catalogs])
   const [cursorTooltip, setCursorTooltip] = useState<{
     text: string
     x: number
@@ -710,6 +741,7 @@ export default function AgentEditor() {
     }
     stopVoiceSample()
     setLoadingVoiceId(voiceId)
+    setVoicePreviewError('')
 
     try {
       const resp = await fetch('/api/voices/preview', {
@@ -718,12 +750,14 @@ export default function AgentEditor() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: form?.provider || 'gemini_live',
+          model: form?.model || '',
           voice: voiceId,
           language: form?.language || 'pt-BR',
         }),
       })
       if (!resp.ok) {
-        throw new Error('Falha ao sintetizar amostra')
+        const body = await resp.json().catch(() => ({}))
+        throw new Error(body.error || 'Não foi possível gerar a amostra desta voz.')
       }
       const blob = await resp.blob()
       const url = URL.createObjectURL(blob)
@@ -744,31 +778,12 @@ export default function AgentEditor() {
         setIsPlayingPreview(false)
       }
       await audio.play()
-    } catch {
-      // Fallback para síntese local se o navegador bloquear ou falhar
+    } catch (err) {
+      // Sem voz substituta: tocar outra voz com o nome desta enganaria a escolha.
       setLoadingVoiceId(null)
-      setPreviewingVoiceId(voiceId)
-      setIsPlayingPreview(true)
-      if ('speechSynthesis' in window) {
-        const utter = new SpeechSynthesisUtterance(
-          `Olá! Eu sou a voz ${voiceId}, pronta para atender seus clientes com clareza e naturalidade.`,
-        )
-        utter.lang = form?.language || 'pt-BR'
-        utter.onend = () => {
-          setPreviewingVoiceId(null)
-          setIsPlayingPreview(false)
-        }
-        utter.onerror = () => {
-          setPreviewingVoiceId(null)
-          setIsPlayingPreview(false)
-        }
-        window.speechSynthesis.speak(utter)
-      } else {
-        setTimeout(() => {
-          setPreviewingVoiceId(null)
-          setIsPlayingPreview(false)
-        }, 2500)
-      }
+      setPreviewingVoiceId(null)
+      setIsPlayingPreview(false)
+      setVoicePreviewError((err as Error).message || 'Não foi possível gerar a amostra desta voz.')
     }
   }
 
@@ -995,10 +1010,19 @@ export default function AgentEditor() {
     FALLBACK_CATALOGS[0]
 
   const currentVoiceObj =
-    currentCatalog.voices.find((v) => v.id === form.voice) || {
-      id: form.voice,
-      label: `${form.voice} - Youthful and friendly`,
-    }
+    currentCatalog.voices.find((v) => v.id.toLowerCase() === (form.voice || '').toLowerCase()) ||
+    (libraryVoiceInfo && libraryVoiceInfo.id.toLowerCase() === (form.voice || '').toLowerCase()
+      ? {
+          id: libraryVoiceInfo.id,
+          label: [libraryVoiceInfo.name, languageLabel(libraryVoiceInfo.language), voiceTraits(libraryVoiceInfo)]
+            .filter(Boolean)
+            .join(' · '),
+        }
+      : { id: form.voice, label: form.voice })
+
+  // A biblioteca de vozes só vale para o Gemini 4 Live.
+  const hasVoiceLibrary = form.provider.includes('gemini') && form.model === 'gemini-4-live'
+  const showVoiceLibrary = hasVoiceLibrary && voiceTab === 'library'
 
   const currentModelObj =
     currentCatalog.models.find((m) => m.id === form.model) || {
@@ -2519,20 +2543,69 @@ export default function AgentEditor() {
               </button>
             </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={voiceSearch}
-                onChange={(e) => setVoiceSearch(e.target.value)}
-                placeholder="Buscar voz por nome ou característica (ex: Feminina, Jovem, Firme)..."
-                className="w-full pl-8 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 focus:outline-none focus:bg-white focus:border-zinc-400"
-              />
-            </div>
+            {hasVoiceLibrary && (
+              <div className="grid grid-cols-2 gap-1 p-1 bg-zinc-100 rounded-xl" role="tablist" aria-label="Origem das vozes">
+                {(
+                  [
+                    { id: 'library', label: 'Biblioteca de vozes' },
+                    { id: 'classic', label: `Clássicas (${currentCatalog.voices.length})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={voiceTab === tab.id}
+                    onClick={() => {
+                      setCursorTooltip(null)
+                      setVoiceTab(tab.id)
+                    }}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                      voiceTab === tab.id ? 'bg-white text-zinc-900 shadow-xs' : 'text-zinc-500 hover:text-zinc-800'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!showVoiceLibrary && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={voiceSearch}
+                  onChange={(e) => setVoiceSearch(e.target.value)}
+                  placeholder="Buscar voz por nome ou característica (ex: Feminina, Jovem, Firme)..."
+                  className="w-full pl-8 pr-3 py-2 bg-zinc-50 border border-zinc-200 rounded-xl text-xs text-zinc-900 focus:outline-none focus:bg-white focus:border-zinc-400"
+                />
+              </div>
+            )}
           </div>
 
+          {showVoiceLibrary && (
+            <div className="flex-1 min-h-0">
+              <VoiceLibraryBrowser
+                provider={currentCatalog.provider}
+                agentLanguage={form.language || 'pt-BR'}
+                selectedVoice={form.voice || ''}
+                onSelect={(v) => {
+                  setLibraryVoiceInfo(v)
+                  updateFormField({ voice: v.id })
+                  saveDraft({ voice: v.id })
+                }}
+                onPreview={playVoiceSample}
+                previewingVoiceId={previewingVoiceId}
+                loadingVoiceId={loadingVoiceId}
+              />
+            </div>
+          )}
+
           {/* Lista de Vozes com Scroll Vertical Fluido */}
-          <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-4 space-y-2.5">
+          <div
+            className={`flex-1 overflow-y-auto overscroll-contain px-6 py-4 space-y-2.5 ${showVoiceLibrary ? 'hidden' : ''}`}
+          >
             {currentCatalog.voices
               .filter((v) => {
                 if (!voiceSearch.trim()) return true
@@ -2547,7 +2620,7 @@ export default function AgentEditor() {
                 )
               })
               .map((v) => {
-                const isSelected = form.voice === v.id
+                const isSelected = (form.voice || '').toLowerCase() === v.id.toLowerCase()
                 const isPlayingThis = previewingVoiceId === v.id
                 const isLoadingThis = loadingVoiceId === v.id
                 const traits = VOICE_TRAITS_MAP[v.id] || {
@@ -2638,7 +2711,12 @@ export default function AgentEditor() {
           </div>
 
           {/* Rodapé fixo da Gaveta de Vozes */}
-          <div className="p-4 border-t border-zinc-100 bg-white flex-shrink-0">
+          <div className="p-4 border-t border-zinc-100 bg-white flex-shrink-0 space-y-2">
+            {voicePreviewError && (
+              <p role="alert" className="text-[11px] text-red-600 leading-snug">
+                {voicePreviewError}
+              </p>
+            )}
             <button
               type="button"
               onClick={toggleVoicePreview}
@@ -2647,15 +2725,15 @@ export default function AgentEditor() {
               {loadingVoiceId === form.voice ? (
                 <>
                   <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                  Gerando amostra da voz {form.voice}…
+                  Gerando amostra da voz…
                 </>
               ) : isPlayingPreview ? (
                 <>
-                  <Square className="w-3.5 h-3.5 fill-current" /> Parar Amostra ({previewingVoiceId || form.voice})
+                  <Square className="w-3.5 h-3.5 fill-current" /> Parar amostra
                 </>
               ) : (
                 <>
-                  <Play className="w-3.5 h-3.5 fill-current" /> Ouvir Amostra da Voz Selecionada ({form.voice})
+                  <Play className="w-3.5 h-3.5 fill-current" /> Ouvir amostra da voz selecionada ({currentVoiceObj.label.split(' · ')[0]})
                 </>
               )}
             </button>
@@ -2782,8 +2860,17 @@ export default function AgentEditor() {
                       key={m.id}
                       type="button"
                       onClick={() => {
-                        updateFormField({ model: m.id })
-                        saveDraft({ model: m.id })
+                        const patch: { model: string; voice?: string } = { model: m.id }
+                        const isCatalogVoice = currentCatalog.voices.some(
+                          (v) => v.id.toLowerCase() === (form.voice || '').toLowerCase(),
+                        )
+                        if (m.id !== 'gemini-4-live' && !isCatalogVoice) {
+                          // A voz da biblioteca só funciona no Gemini 4 Live: volta para a voz padrão.
+                          patch.voice =
+                            currentCatalog.voices.find((v) => v.default)?.id || currentCatalog.voices[0]?.id || form.voice
+                        }
+                        updateFormField(patch)
+                        saveDraft(patch)
                       }}
                       className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all cursor-pointer ${
                         isSelected

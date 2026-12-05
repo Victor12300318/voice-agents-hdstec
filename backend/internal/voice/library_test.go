@@ -49,7 +49,7 @@ func TestFilterLibrary(t *testing.T) {
 }
 
 func TestBuildLibraryFacets(t *testing.T) {
-	f := BuildLibraryFacets(testLibrary, "pt-BR")
+	f := BuildLibraryFacets(testLibrary, LibraryFilter{Language: "pt-BR"})
 	if len(f.Languages) != 3 || f.Languages[0].ID != "pt-BR" || f.Languages[0].Count != 3 {
 		t.Errorf("idiomas contam na biblioteca inteira, do mais usado ao menos: %+v", f.Languages)
 	}
@@ -59,6 +59,21 @@ func TestBuildLibraryFacets(t *testing.T) {
 	// A voz com dois usos conta nos dois.
 	if !reflect.DeepEqual(f.Contexts, []LibraryFacet{{"Enterprise Agent", 2}, {"Content & Media", 1}, {"Conversational / Edu", 1}}) {
 		t.Errorf("usos: %+v", f.Contexts)
+	}
+
+	// Cada filtro só oferece o que existe junto com os outros: entre as masculinas de pt-BR não
+	// há tom agudo, e o próprio gênero continua mostrando as duas opções.
+	m := BuildLibraryFacets(testLibrary, LibraryFilter{Language: "pt-BR", Gender: "male"})
+	if !reflect.DeepEqual(m.Pitches, []LibraryFacet{{"low", 1}, {"medium", 1}}) {
+		t.Errorf("tons entre as masculinas: %+v", m.Pitches)
+	}
+	if !reflect.DeepEqual(m.Genders, []LibraryFacet{{"male", 2}, {"female", 1}}) {
+		t.Errorf("o filtro de gênero não restringe as próprias opções: %+v", m.Genders)
+	}
+	// A busca por texto também entra na conta.
+	q := BuildLibraryFacets(testLibrary, LibraryFilter{Language: "pt-BR", Query: "concierge"})
+	if !reflect.DeepEqual(q.Pitches, []LibraryFacet{{"high", 1}, {"low", 1}}) {
+		t.Errorf("tons entre os resultados da busca: %+v", q.Pitches)
 	}
 }
 

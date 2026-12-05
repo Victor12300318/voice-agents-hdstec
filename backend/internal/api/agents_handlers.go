@@ -1012,7 +1012,7 @@ func (s *Server) previewVoice(w http.ResponseWriter, r *http.Request) {
 	prompt := fmt.Sprintf("Diga apenas esta frase curta em português do Brasil: \"Olá! Eu sou a voz %s, pronta para atender seus clientes com clareza e naturalidade.\"", req.Voice)
 	if !isCatalogVoice {
 		// As vozes da biblioteca têm IDs técnicos (pt-br-concierge-9), que não se falam.
-		prompt = "Diga apenas esta frase curta em português do Brasil: \"Olá! Esta é uma amostra da minha voz, pronta para atender seus clientes com clareza e naturalidade.\""
+		prompt = "Diga apenas esta frase curta em português do Brasil: \"Olá! Esta é uma amostra da minha voz para o seu atendimento.\""
 	}
 	if err := sess.SendText(prompt); err != nil {
 		writeError(w, http.StatusBadGateway, "falha ao solicitar amostra de voz: "+err.Error())
