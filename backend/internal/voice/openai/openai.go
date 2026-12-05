@@ -801,6 +801,11 @@ type openAILiveSession struct {
 	// do tempo da sessão; cruzando as duas sai, por turno, um diagnóstico de quanto o modelo demorou
 	// para ouvir e para responder (evento turn_timing). É aproximado: serve para comparar chamadas.
 	sentAudioMS  atomic.Int64
+	// Áudio devolvido pela OpenAI (fala e silêncio): ela devolve um quadro para cada quadro que
+	// processa, então enviado - recebido diz quanto áudio ainda está na fila dela.
+	recvAudioMS  atomic.Int64
+	rttSentAt    atomic.Int64 // hora do último pedido de eco (0 = nenhum pendente)
+	rttOnce      sync.Once
 	sentMarks    []sentMark // protegido por mu
 	turnEndMS    int64      // end_ms do último trecho transcrito do Caller (protegido por mu)
 	turnHeardLag int64      // quanto áudio já tinha sido enviado além desse end_ms quando ele chegou
@@ -922,7 +927,26 @@ func (s *openAILiveSession) primeAudioClock(frames int) {
 	}
 }
 
+// probeRTT mede o tempo de ida e volta da conexão com a OpenAI: pede para reativar o microfone
+// (que já está ativo, então nada muda) e espera a confirmação. Sai como evento ws_rtt.
+func (s *openAILiveSession) probeRTT() {
+	s.rttOnce.Do(func() {
+		go func() {
+			for _, wait := range []time.Duration{4 * time.Second, 20 * time.Second, 40 * time.Second} {
+				select {
+				case <-s.stopCh:
+					return
+				case <-time.After(wait):
+				}
+				s.rttSentAt.Store(time.Now().UnixMilli())
+				_ = s.writeJSON(map[string]any{"type": "session.input_audio.unmute", "event_id": s.nextEventID("rtt")})
+			}
+		}()
+	})
+}
+
 func (s *openAILiveSession) TriggerFirstMessage(firstMessage string) error {
+	s.probeRTT()
 	fm := strings.TrimSpace(firstMessage)
 	if fm == "" {
 		s.ensureKeepalive()
@@ -1093,6 +1117,7 @@ func (s *openAILiveSession) dispatch(data []byte) {
 		if json.Unmarshal(data, &ev) == nil && ev.Delta != "" {
 			raw, err := base64.StdEncoding.DecodeString(ev.Delta)
 			if err == nil {
+				s.recvAudioMS.Add(int64(len(raw)) / 48)
 				// No GPT-Live 1, o servidor transmite frames de silêncio (zeros) continuamente mesmo quando
 				// o assistente está apenas ouvindo. Ignoramos frames silenciosos fora da fala do agente
 				// para não bloquear o microfone do Caller nem impedir o EventTurnComplete.
@@ -1112,7 +1137,8 @@ func (s *openAILiveSession) dispatch(data []byte) {
 					s.mu.Lock()
 					if s.turnPending {
 						s.turnPending = false
-						info := map[string]any{"kind": "turn_timing", "heard_lag_ms": s.turnHeardLag}
+						info := map[string]any{"kind": "turn_timing", "heard_lag_ms": s.turnHeardLag,
+							"sent_ms": s.sentAudioMS.Load(), "recv_ms": s.recvAudioMS.Load()}
 						if at := s.sentWallMS(s.turnEndMS); at > 0 {
 							// Do fim da fala do Caller (na hora em que saiu daqui) ao primeiro som do Agent.
 							info["response_ms"] = nowMS - at
@@ -1194,6 +1220,14 @@ func (s *openAILiveSession) dispatch(data []byte) {
 				}
 			})
 			s.mu.Unlock()
+		}
+
+	case "session.input_audio.unmuted":
+		if at := s.rttSentAt.Swap(0); at > 0 {
+			s.events <- voice.Event{Type: voice.EventProviderInfo, Info: map[string]any{
+				"kind": "ws_rtt", "ms": time.Now().UnixMilli() - at,
+				"sent_ms": s.sentAudioMS.Load(), "recv_ms": s.recvAudioMS.Load(),
+			}}
 		}
 
 	case "session.delegation.created":
