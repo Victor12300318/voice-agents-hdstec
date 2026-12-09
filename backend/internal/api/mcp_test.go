@@ -165,7 +165,7 @@ func TestCatalogCoversProtectedRoutes(t *testing.T) {
 	for _, r := range apiCatalog {
 		known[r.Method+" "+r.Path] = true
 	}
-	routes := regexp.MustCompile(`mux\.Handle\("([A-Z]+ /api/[^"]+)", (?:protected|s\.requirePanel)\(`).FindAllStringSubmatch(string(src), -1)
+	routes := regexp.MustCompile(`mux\.Handle\("([A-Z]+ /api/[^"]+)", (?:protected|s\.requirePanel|s\.requireAdmin)\(`).FindAllStringSubmatch(string(src), -1)
 	if len(routes) < 40 {
 		t.Fatalf("só %d rotas encontradas em server.go; o padrão mudou?", len(routes))
 	}

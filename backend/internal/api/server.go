@@ -49,6 +49,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.Handle("GET /api/auth/me", protected(s.me))
+	mux.Handle("PUT /api/auth/me", s.requirePanel(http.HandlerFunc(s.updateProfile)))
+	mux.Handle("POST /api/auth/password", s.requirePanel(http.HandlerFunc(s.changePassword)))
+
+	// Workspaces do usuário (trocar, criar) e o workspace atual (membros e convites)
+	mux.Handle("GET /api/workspaces", s.requirePanel(http.HandlerFunc(s.listWorkspaces)))
+	mux.Handle("POST /api/workspaces", s.requirePanel(http.HandlerFunc(s.createWorkspace)))
+	mux.Handle("POST /api/workspaces/switch", s.requirePanel(http.HandlerFunc(s.switchWorkspace)))
+	mux.Handle("PUT /api/workspace", s.requireAdmin(http.HandlerFunc(s.renameWorkspace)))
+	mux.Handle("GET /api/workspace/members", s.requirePanel(http.HandlerFunc(s.listMembers)))
+	mux.Handle("PUT /api/workspace/members/{user_id}", s.requireAdmin(http.HandlerFunc(s.updateMember)))
+	mux.Handle("DELETE /api/workspace/members/{user_id}", s.requireAdmin(http.HandlerFunc(s.removeMember)))
+	mux.Handle("POST /api/workspace/members/{user_id}/password-link", s.requireAdmin(http.HandlerFunc(s.memberPasswordLink)))
+	mux.Handle("POST /api/workspace/invites", s.requireAdmin(http.HandlerFunc(s.createInvite)))
+	mux.Handle("DELETE /api/workspace/invites/{id}", s.requireAdmin(http.HandlerFunc(s.revokeInvite)))
+	// Quem abre um link de convite ou de senha ainda não tem login: o próprio link autentica.
+	mux.HandleFunc("POST /api/invites/lookup", s.lookupInvite)
+	mux.HandleFunc("POST /api/invites/accept", s.acceptInvite)
+	mux.HandleFunc("POST /api/password-links/lookup", s.lookupPasswordLink)
+	mux.HandleFunc("POST /api/password-links/use", s.usePasswordLink)
 
 	mux.Handle("GET /api/providers", protected(s.listProviders))
 	mux.Handle("POST /api/voices/preview", protected(s.previewVoice))
@@ -78,28 +97,29 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/agents/{id}/deployments", protected(s.deployTraffic))
 	mux.Handle("POST /api/agents/{id}/initiation-webhook/test", protected(s.testInitiationWebhook))
 
-	// Tokens de API (gestão só pelo painel) e servidor MCP
-	mux.Handle("GET /api/tokens", s.requirePanel(http.HandlerFunc(s.listAPITokens)))
-	mux.Handle("POST /api/tokens", s.requirePanel(http.HandlerFunc(s.createAPIToken)))
-	mux.Handle("DELETE /api/tokens/{id}", s.requirePanel(http.HandlerFunc(s.revokeAPIToken)))
+	// Tokens de API (gestão só pelo painel, por administradores) e servidor MCP
+	mux.Handle("GET /api/tokens", s.requireAdmin(http.HandlerFunc(s.listAPITokens)))
+	mux.Handle("POST /api/tokens", s.requireAdmin(http.HandlerFunc(s.createAPIToken)))
+	mux.Handle("DELETE /api/tokens/{id}", s.requireAdmin(http.HandlerFunc(s.revokeAPIToken)))
 	mux.HandleFunc("POST /api/mcp", s.handleMCP)
 
-	// Integração com o Langfuse (observabilidade), só pelo painel
-	mux.Handle("GET /api/integrations/langfuse", s.requirePanel(http.HandlerFunc(s.getLangfuse)))
-	mux.Handle("PUT /api/integrations/langfuse", s.requirePanel(http.HandlerFunc(s.saveLangfuse)))
-	mux.Handle("POST /api/integrations/langfuse/test", s.requirePanel(http.HandlerFunc(s.testLangfuse)))
-	mux.Handle("POST /api/integrations/langfuse/send", s.requirePanel(http.HandlerFunc(s.sendLangfuse)))
+	// Integração com o Langfuse (observabilidade), só pelo painel, por administradores
+	mux.Handle("GET /api/integrations/langfuse", s.requireAdmin(http.HandlerFunc(s.getLangfuse)))
+	mux.Handle("PUT /api/integrations/langfuse", s.requireAdmin(http.HandlerFunc(s.saveLangfuse)))
+	mux.Handle("POST /api/integrations/langfuse/test", s.requireAdmin(http.HandlerFunc(s.testLangfuse)))
+	mux.Handle("POST /api/integrations/langfuse/send", s.requireAdmin(http.HandlerFunc(s.sendLangfuse)))
 
 	// Ferramentas (Tools) da Organization
-	// Segredos e conexões de autenticação: a lista (sem valores) é de leitura geral; escrever é só pelo painel.
+	// Segredos e conexões de autenticação: a lista (sem valores) é de leitura geral; escrever é só
+	// pelo painel, por administradores.
 	mux.Handle("GET /api/secrets", protected(s.listSecrets))
-	mux.Handle("POST /api/secrets", s.requirePanel(http.HandlerFunc(s.createSecret)))
-	mux.Handle("PUT /api/secrets/{id}", s.requirePanel(http.HandlerFunc(s.updateSecret)))
-	mux.Handle("DELETE /api/secrets/{id}", s.requirePanel(http.HandlerFunc(s.deleteSecret)))
+	mux.Handle("POST /api/secrets", s.requireAdmin(http.HandlerFunc(s.createSecret)))
+	mux.Handle("PUT /api/secrets/{id}", s.requireAdmin(http.HandlerFunc(s.updateSecret)))
+	mux.Handle("DELETE /api/secrets/{id}", s.requireAdmin(http.HandlerFunc(s.deleteSecret)))
 	mux.Handle("GET /api/auth-connections", protected(s.listAuthConnections))
-	mux.Handle("POST /api/auth-connections", s.requirePanel(http.HandlerFunc(s.createAuthConnection)))
-	mux.Handle("PUT /api/auth-connections/{id}", s.requirePanel(http.HandlerFunc(s.updateAuthConnection)))
-	mux.Handle("DELETE /api/auth-connections/{id}", s.requirePanel(http.HandlerFunc(s.deleteAuthConnection)))
+	mux.Handle("POST /api/auth-connections", s.requireAdmin(http.HandlerFunc(s.createAuthConnection)))
+	mux.Handle("PUT /api/auth-connections/{id}", s.requireAdmin(http.HandlerFunc(s.updateAuthConnection)))
+	mux.Handle("DELETE /api/auth-connections/{id}", s.requireAdmin(http.HandlerFunc(s.deleteAuthConnection)))
 
 	mux.Handle("GET /api/tools", protected(s.listTools))
 	mux.Handle("POST /api/tools", protected(s.createTool))

@@ -10,7 +10,6 @@ import {
   MessageSquare,
   BarChart2,
   Users,
-  LogOut,
   Search,
   AudioWaveform,
   PhoneCall,
@@ -36,8 +35,12 @@ import PhoneNumbersPage from './pages/PhoneNumbers'
 import ApiTokensPage from './pages/ApiTokens'
 import ObservabilityPage from './pages/Observability'
 import CredentialsPage from './pages/Credentials'
+import WorkspaceSettings from './pages/WorkspaceSettings'
+import AccessLink from './pages/AccessLink'
+import WorkspaceSwitcher from './components/WorkspaceSwitcher'
+import AccountMenu from './components/AccountMenu'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
-import BrandLogo, { BRAND_NAME } from './components/BrandLogo'
+import BrandLogo from './components/BrandLogo'
 
 const ORB_GRADIENTS = [
   'from-indigo-500 via-purple-400 to-sky-300',
@@ -54,6 +57,8 @@ export default function App() {
   const location = useLocation()
   const navigate = useNavigate()
 
+  const publicLink = location.pathname === '/convite' || location.pathname === '/senha'
+
   const loadMe = () =>
     api<Me>('/api/auth/me')
       .then((res) => {
@@ -67,7 +72,7 @@ export default function App() {
       })
 
   useEffect(() => {
-    loadMe()
+    if (!publicLink) loadMe()
   }, [])
 
   // ⌘K / Ctrl+K abre a paleta em qualquer tela; o editor do agente pede a abertura por evento.
@@ -96,6 +101,10 @@ export default function App() {
     }
   }, [location.pathname, me])
 
+  // Links de convite e de senha abrem sem login (e mesmo com outra conta logada).
+  if (location.pathname === '/convite') return <AccessLink kind="invite" />
+  if (location.pathname === '/senha') return <AccessLink kind="password" />
+
   if (me === undefined) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white text-zinc-500 text-xs">
@@ -111,6 +120,8 @@ export default function App() {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
     setMe(null)
   }
+
+  const isAdmin = me.role === 'admin'
 
   const paletteItems: PaletteItem[] = [
     { id: 'new-agent', group: 'Ações rápidas', label: 'Criar agente', icon: Plus, run: () => navigate('/agents?novo=1') },
@@ -132,9 +143,14 @@ export default function App() {
       { label: 'Procedimentos', path: '/skills', icon: ListTree },
       { label: 'Analytics', path: '/analytics', icon: BarChart2 },
       { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
-      { label: 'Segredos e conexões', path: '/organization/secrets', icon: Lock },
-      { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
-      { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
+      { label: 'Membros e workspace', path: '/organization/settings', icon: Users },
+      ...(isAdmin
+        ? [
+            { label: 'Segredos e conexões', path: '/organization/secrets', icon: Lock },
+            { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
+            { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
+          ]
+        : []),
     ].map((p) => ({ id: `page-${p.path}`, group: 'Espaço de trabalho', label: p.label, icon: p.icon, run: () => navigate(p.path) })),
   ]
   const palette = <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
@@ -151,10 +167,6 @@ export default function App() {
     )
   }
 
-  const getInitials = (email: string) => {
-    return (email || 'V')[0].toUpperCase()
-  }
-
   const configureItems = [
     { label: 'Base de conhecimento', path: '/knowledge', icon: FolderOpen },
     { label: 'Ferramentas', path: '/mcps', icon: Wrench },
@@ -166,11 +178,16 @@ export default function App() {
     { label: 'Analytics', path: '/analytics', icon: BarChart2 },
   ]
 
+  // Segredos, tokens e observabilidade são gestão do workspace: só administradores.
   const deployItems = [
     { label: 'Telefonia', path: '/phone-numbers', icon: PhoneCall },
-    { label: 'Segredos e conexões', path: '/organization/secrets', icon: Lock },
-    { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
-    { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
+    ...(isAdmin
+      ? [
+          { label: 'Segredos e conexões', path: '/organization/secrets', icon: Lock },
+          { label: 'Tokens de API', path: '/organization/tokens', icon: KeyRound },
+          { label: 'Observabilidade', path: '/organization/observability', icon: Activity },
+        ]
+      : []),
   ]
 
   const getPageTitle = () => {
@@ -185,7 +202,7 @@ export default function App() {
     if (location.pathname.startsWith('/organization/secrets')) return 'Segredos e conexões'
     if (location.pathname.startsWith('/organization/tokens')) return 'Tokens de API'
     if (location.pathname.startsWith('/organization/observability')) return 'Observabilidade'
-    if (location.pathname.startsWith('/organization/settings')) return 'Configurações'
+    if (location.pathname.startsWith('/organization/settings')) return 'Membros e workspace'
     return 'Agentes'
   }
 
@@ -473,15 +490,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Rodapé da Sidebar: Identificador ElevenAgents */}
-        <div className="p-3 border-t border-zinc-200/60 flex items-center justify-between">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-5 h-5 rounded-md bg-gradient-to-tr from-sky-500 via-emerald-400 to-amber-300 flex-shrink-0 shadow-2xs" />
-            {!sidebarCollapsed && (
-              <span className="text-xs font-semibold text-zinc-800 truncate">{BRAND_NAME}</span>
-            )}
-          </div>
-        </div>
+        {/* Rodapé da Sidebar: workspace atual e troca de workspace */}
+        <WorkspaceSwitcher me={me} collapsed={sidebarCollapsed} />
       </aside>
 
       {/* =====================================================================
@@ -502,22 +512,7 @@ export default function App() {
             <span className="text-xs font-medium text-zinc-800">{getPageTitle()}</span>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div
-              title={me.email}
-              className="w-7 h-7 rounded-full bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center ring-2 ring-emerald-700/20"
-            >
-              {getInitials(me.email)}
-            </div>
-            <button
-              type="button"
-              onClick={logout}
-              title="Encerrar sessão"
-              className="p-1.5 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 rounded-lg transition-colors"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <AccountMenu me={me} onLogout={logout} onChanged={loadMe} />
         </header>
 
         {/* Conteúdo da Página */}
@@ -542,9 +537,13 @@ export default function App() {
                 <Route path="/knowledge" element={<KnowledgeBases />} />
                 <Route path="/phone-numbers" element={<PhoneNumbersPage />} />
                 <Route path="/analytics" element={<AnalyticsPage />} />
-                <Route path="/organization/secrets" element={<CredentialsPage />} />
-                <Route path="/organization/tokens" element={<ApiTokensPage />} />
-                <Route path="/organization/observability" element={<ObservabilityPage />} />
+                <Route
+                  path="/organization/settings"
+                  element={<WorkspaceSettings key={me.organization.id} me={me} onChanged={loadMe} />}
+                />
+                {isAdmin && <Route path="/organization/secrets" element={<CredentialsPage />} />}
+                {isAdmin && <Route path="/organization/tokens" element={<ApiTokensPage />} />}
+                {isAdmin && <Route path="/organization/observability" element={<ObservabilityPage />} />}
                 <Route path="*" element={<Navigate to="/agents" replace />} />
               </Routes>
             </motion.div>

@@ -27,6 +27,7 @@ const (
 	MCPServer     = "mcp"
 	Secret        = "secret"
 	AuthConn      = "authconn"
+	Invite        = "invite"
 )
 
 var enc = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
@@ -34,7 +35,7 @@ var enc = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(bas
 var (
 	uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// kbdoc vem antes de kb para a alternância casar o prefixo mais longo.
-	prefixedRe = regexp.MustCompile(`\b(?:agent|tool|conv|proc|kbdoc|kb|phnum|exec|tok|org|user|mcp|secret|authconn)_([a-z2-7]{26})\b`)
+	prefixedRe = regexp.MustCompile(`\b(?:agent|tool|conv|proc|kbdoc|kb|phnum|exec|tok|org|user|mcp|secret|authconn|invite)_([a-z2-7]{26})\b`)
 	// Referências dentro do conteúdo de procedimentos e prompts.
 	bracketRefRe = regexp.MustCompile(`(\[(tool|kb|knowledge|procedure)\s+id=")([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(")`)
 	atRefRe      = regexp.MustCompile(`(@\[(tool|kb|knowledge|procedure):)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\])`)

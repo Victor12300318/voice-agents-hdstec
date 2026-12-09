@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -68,6 +69,19 @@ func (s *Server) authenticate(r *http.Request) (apiAuth, bool) {
 	if err != nil {
 		return apiAuth{}, false
 	}
+	// O papel vem do banco a cada requisição: quem foi removido do workspace, ou trocou de senha
+	// depois de abrir esta sessão, deixa de entrar na hora.
+	acc, err := s.Store.SessionAccess(r.Context(), sess.OrganizationID, sess.UserID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.Log.Error("session_access_failed", "error", err)
+		}
+		return apiAuth{}, false
+	}
+	if !sess.ValidAfter(acc.PasswordChangedAt) {
+		return apiAuth{}, false
+	}
+	sess.Role, sess.Email, sess.Name, sess.CanCreateWorkspaces = acc.Role, acc.Email, acc.Name, acc.CanCreateWorkspaces
 	return apiAuth{sess: sess}, true
 }
 
@@ -88,13 +102,30 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 	})
 }
 
-// requirePanel protege a gestão de tokens: só a sessão do painel entra, para que um token
-// vazado não consiga criar outros.
+// requirePanel deixa entrar só a sessão do painel (login), nunca um token de API.
 func (s *Server) requirePanel(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.authenticate(r)
 		if !ok || a.viaToken {
 			writeError(w, http.StatusUnauthorized, "esta operação só pode ser feita pelo painel, com login")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(auth.WithSession(r.Context(), a.sess)))
+	})
+}
+
+// requireAdmin protege a gestão do workspace (membros, tokens de API, segredos, integrações): só
+// a sessão do painel de um administrador entra. Um token de API nunca passa, para que um token
+// vazado não consiga criar outros acessos.
+func (s *Server) requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a, ok := s.authenticate(r)
+		if !ok || a.viaToken {
+			writeError(w, http.StatusUnauthorized, "esta operação só pode ser feita pelo painel, com login")
+			return
+		}
+		if a.sess.Role != store.RoleAdmin {
+			writeError(w, http.StatusForbidden, "só administradores do workspace podem fazer isso")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithSession(r.Context(), a.sess)))

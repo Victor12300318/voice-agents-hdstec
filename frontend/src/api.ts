@@ -22,10 +22,49 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
+export type WorkspaceRole = 'admin' | 'member'
+
 export type Me = {
   user_id: string
   email: string
+  name: string
+  /** Papel no workspace atual. */
+  role: WorkspaceRole
+  can_create_workspaces: boolean
   organization: { id: string; name: string }
+}
+
+/** Workspace de que o usuário participa. */
+export type Workspace = {
+  id: string
+  name: string
+  role: WorkspaceRole
+  members: number
+  created_at: string
+}
+
+export type WorkspaceList = {
+  workspaces: Workspace[]
+  current: { organization_id: string }
+  can_create: boolean
+}
+
+export type WorkspaceMember = {
+  user_id: string
+  email: string
+  name: string
+  role: WorkspaceRole
+  can_create_workspaces: boolean
+  joined_at: string
+  can_reset_password: boolean
+}
+
+export type WorkspaceInvite = {
+  id: string
+  email: string
+  role: WorkspaceRole
+  expires_at: string
+  created_at: string
 }
 
 export type Option = {

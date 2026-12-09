@@ -260,6 +260,12 @@ func (rt *Runtime) ServeWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sessão inválida", http.StatusUnauthorized)
 		return
 	}
+	// Mesma conferência das rotas da API: o User precisa continuar no workspace da sessão.
+	access, err := rt.Store.SessionAccess(r.Context(), userSess.OrganizationID, userSess.UserID)
+	if err != nil || !userSess.ValidAfter(access.PasswordChangedAt) {
+		http.Error(w, "sessão inválida", http.StatusUnauthorized)
+		return
+	}
 
 	agentID := r.PathValue("agent_id")
 	agent, err := rt.Store.GetAgent(r.Context(), userSess.OrganizationID, agentID)

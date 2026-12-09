@@ -418,13 +418,11 @@ func (s *Store) PublishToBranch(ctx context.Context, orgID, agentID, userID, bra
 		if err != nil {
 			return v, err
 		}
-		// Descarta o rascunho (draft) do usuário nesta branch ao comitar uma nova versão.
-		if userID != "" {
-			_, _ = tx.Exec(ctx, `
-				DELETE FROM agent_branch_drafts
-				WHERE agent_id=$1 AND branch_id=$2 AND user_id=$3`,
-				agentID, *targetBranchID, userID)
-		}
+		// Descarta o rascunho desta branch (um só para todos os membros) ao comitar uma nova versão.
+		_, _ = tx.Exec(ctx, `
+			DELETE FROM agent_branch_drafts
+			WHERE agent_id=$1 AND branch_id=$2`,
+			agentID, *targetBranchID)
 	}
 
 	// Se comitou na Main (ou agente sem branches), sincroniza a tabela agents/procedures com o snapshot publicado.

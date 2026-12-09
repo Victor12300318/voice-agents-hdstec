@@ -63,7 +63,8 @@ func (s *Server) idBoundary(mux *http.ServeMux) http.Handler {
 		// Corpos que carregam credenciais não são reescritos: um valor secreto pode, por acaso,
 		// ter a forma de um ID com prefixo. Nessas rotas o ID vem só no caminho.
 		credentialBody := strings.HasPrefix(p, "/api/secrets") || strings.HasPrefix(p, "/api/auth-connections") ||
-			(r.Method == http.MethodPut && strings.HasPrefix(p, "/api/integrations/"))
+			(r.Method == http.MethodPut && strings.HasPrefix(p, "/api/integrations/")) ||
+			strings.HasPrefix(p, "/api/auth/") || strings.HasPrefix(p, "/api/invites/") || strings.HasPrefix(p, "/api/password-links/")
 		if r.Body != nil && !credentialBody && strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
 			if err == nil {
@@ -171,6 +172,8 @@ func rootIDKind(pattern string) string {
 		return ids.Secret
 	case "auth-connections":
 		return ids.AuthConn
+	case "workspaces", "workspace":
+		return ids.Organization
 	}
 	return ""
 }
@@ -188,8 +191,9 @@ var idKindOfKey = map[string]string{
 	"executions": ids.Execution, "execution_id": ids.Execution, "tool_executions": ids.Execution,
 	"phone_numbers": ids.PhoneNumber, "phone_number_id": ids.PhoneNumber,
 	"api_token":       ids.Token,
-	"organization_id": ids.Organization, "organization": ids.Organization,
-	"user_id": ids.User, "published_by": ids.User, "created_by": ids.User, "reviewed_by": ids.User,
+	"organization_id": ids.Organization, "organization": ids.Organization, "workspaces": ids.Organization,
+	"user_id": ids.User, "published_by": ids.User, "created_by": ids.User, "reviewed_by": ids.User, "invited_by": ids.User,
+	"invite": ids.Invite, "invites": ids.Invite,
 	"mcp_server_id": ids.MCPServer,
 	"secret_id":     ids.Secret, "auth_connection_id": ids.AuthConn,
 }

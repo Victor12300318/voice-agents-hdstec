@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -20,10 +19,25 @@ const (
 
 var ErrNoSession = errors.New("no session")
 
+// Session é o que fica guardado no Redis para um login do painel. OrganizationID é o workspace
+// em que o User está agora; trocar de workspace reescreve a sessão.
 type Session struct {
 	UserID         string `json:"user_id"`
 	OrganizationID string `json:"organization_id"`
 	Email          string `json:"email"`
+	// IssuedAt (Unix, milissegundos) permite invalidar as sessões abertas antes de uma troca de senha.
+	IssuedAt int64 `json:"iat,omitempty"`
+
+	// Lidos do banco a cada requisição, nunca gravados na sessão: assim a remoção de um membro ou
+	// a mudança de papel vale na hora.
+	Role                string `json:"-"`
+	Name                string `json:"-"`
+	CanCreateWorkspaces bool   `json:"-"`
+}
+
+// ValidAfter diz se a sessão continua valendo dada a última troca de senha do User.
+func (s Session) ValidAfter(passwordChangedAt *time.Time) bool {
+	return passwordChangedAt == nil || s.IssuedAt >= passwordChangedAt.UnixMilli()
 }
 
 func HashPassword(pw string) (string, error) {
@@ -54,11 +68,20 @@ func (s *Sessions) Create(ctx context.Context, sess Session) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if sess.IssuedAt == 0 {
+		sess.IssuedAt = time.Now().UnixMilli()
+	}
 	data, _ := json.Marshal(sess)
 	if err := s.Redis.Set(ctx, key(token), data, sessionTTL).Err(); err != nil {
 		return "", err
 	}
 	return token, nil
+}
+
+// Update regrava a sessão (troca de workspace) mantendo o prazo de validade dela.
+func (s *Sessions) Update(ctx context.Context, token string, sess Session) error {
+	data, _ := json.Marshal(sess)
+	return s.Redis.Set(ctx, key(token), data, redis.KeepTTL).Err()
 }
 
 func (s *Sessions) Get(ctx context.Context, token string) (Session, error) {
@@ -88,31 +111,8 @@ func WithSession(ctx context.Context, s Session) context.Context {
 	return context.WithValue(ctx, ctxKey{}, s)
 }
 
-// FromContext devolve a sessão autenticada; só chame em rotas protegidas por Require.
+// FromContext devolve a sessão autenticada; só chame em rotas protegidas (requireAuth, requirePanel, requireAdmin).
 func FromContext(ctx context.Context) Session {
 	s, _ := ctx.Value(ctxKey{}).(Session)
 	return s
-}
-
-// Require exige uma sessão válida e a coloca no contexto.
-func (s *Sessions) Require(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(CookieName)
-		if err != nil {
-			unauthorized(w)
-			return
-		}
-		sess, err := s.Get(r.Context(), c.Value)
-		if err != nil {
-			unauthorized(w)
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(WithSession(r.Context(), sess)))
-	})
-}
-
-func unauthorized(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
-	w.Write([]byte(`{"error":"não autenticado"}`))
 }

@@ -381,19 +381,18 @@ func (s *Store) listBranches(ctx context.Context, orgID, agentID, userID string,
 		}
 	}
 
+	// O rascunho de uma branch é um só para todos os membros do workspace (ver SaveBranchDraft).
 	draftsByBranch := map[string]time.Time{}
-	if userID != "" {
-		dRows, err := s.Pool.Query(ctx, `
-			SELECT branch_id, updated_at FROM agent_branch_drafts
-			WHERE organization_id=$1 AND agent_id=$2 AND user_id=$3`, orgID, agentID, userID)
-		if err == nil {
-			defer dRows.Close()
-			for dRows.Next() {
-				var bid string
-				var ts time.Time
-				if dRows.Scan(&bid, &ts) == nil {
-					draftsByBranch[bid] = ts
-				}
+	dRows, err := s.Pool.Query(ctx, `
+		SELECT branch_id, max(updated_at) FROM agent_branch_drafts
+		WHERE organization_id=$1 AND agent_id=$2 GROUP BY branch_id`, orgID, agentID)
+	if err == nil {
+		defer dRows.Close()
+		for dRows.Next() {
+			var bid string
+			var ts time.Time
+			if dRows.Scan(&bid, &ts) == nil {
+				draftsByBranch[bid] = ts
 			}
 		}
 	}
@@ -590,7 +589,10 @@ func (s *Store) UpdateBranch(ctx context.Context, orgID, agentID, branchID, user
 	return s.GetBranch(ctx, orgID, agentID, b.ID, userID)
 }
 
-// SaveBranchDraft salva um rascunho por usuário e por branch.
+// SaveBranchDraft salva o rascunho da branch. Ele é um só para todos os membros do workspace:
+// quem salva substitui o rascunho anterior, de quem quer que seja. Com um rascunho por pessoa,
+// cada um continuaria vendo a própria cópia antiga e, ao publicar, desfaria sem aviso o que o
+// outro salvou. user_id guarda quem salvou por último.
 func (s *Store) SaveBranchDraft(ctx context.Context, orgID, agentID, branchRef, userID string, cfg AgentConfig) error {
 	b, err := s.GetBranch(ctx, orgID, agentID, branchRef, userID)
 	if err != nil {
@@ -605,15 +607,30 @@ func (s *Store) SaveBranchDraft(ctx context.Context, orgID, agentID, branchRef, 
 		}
 	}
 	snap, _ := json.Marshal(cfg)
-	_, err = s.Pool.Exec(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `
+		DELETE FROM agent_branch_drafts
+		WHERE organization_id=$1 AND agent_id=$2 AND branch_id=$3 AND user_id<>$4`,
+		orgID, agentID, b.ID, userID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `
 		INSERT INTO agent_branch_drafts (organization_id, agent_id, branch_id, user_id, snapshot, updated_at)
 		VALUES ($1, $2, $3, $4, $5, now())
 		ON CONFLICT (agent_id, branch_id, user_id)
 		DO UPDATE SET snapshot = EXCLUDED.snapshot, updated_at = now()`,
-		orgID, agentID, b.ID, userID, snap)
-	return err
+		orgID, agentID, b.ID, userID, snap); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
+// GetBranchDraft devolve o rascunho da branch, salvo por qualquer membro (o mais recente, se
+// ainda houver mais de um de antes de o rascunho ser compartilhado).
 func (s *Store) GetBranchDraft(ctx context.Context, orgID, agentID, branchRef, userID string) (*AgentConfig, *time.Time, error) {
 	b, err := s.GetBranch(ctx, orgID, agentID, branchRef, userID)
 	if err != nil {
@@ -623,8 +640,9 @@ func (s *Store) GetBranchDraft(ctx context.Context, orgID, agentID, branchRef, u
 	var updatedAt time.Time
 	err = s.Pool.QueryRow(ctx, `
 		SELECT snapshot, updated_at FROM agent_branch_drafts
-		WHERE organization_id=$1 AND agent_id=$2 AND branch_id=$3 AND user_id=$4`,
-		orgID, agentID, b.ID, userID).Scan(&raw, &updatedAt)
+		WHERE organization_id=$1 AND agent_id=$2 AND branch_id=$3
+		ORDER BY updated_at DESC LIMIT 1`,
+		orgID, agentID, b.ID).Scan(&raw, &updatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil
 	}
@@ -645,8 +663,8 @@ func (s *Store) DeleteBranchDraft(ctx context.Context, orgID, agentID, branchRef
 	}
 	_, err = s.Pool.Exec(ctx, `
 		DELETE FROM agent_branch_drafts
-		WHERE organization_id=$1 AND agent_id=$2 AND branch_id=$3 AND user_id=$4`,
-		orgID, agentID, b.ID, userID)
+		WHERE organization_id=$1 AND agent_id=$2 AND branch_id=$3`,
+		orgID, agentID, b.ID)
 	return err
 }
 

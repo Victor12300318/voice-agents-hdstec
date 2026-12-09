@@ -121,13 +121,27 @@ var mcpDeniedRoutes = map[string]bool{
 	"POST /api/auth-connections":         true,
 	"PUT /api/auth-connections/{id}":     true,
 	"DELETE /api/auth-connections/{id}":  true,
+	// Conta, workspaces, membros e convites: gestão de acesso, só pelo painel.
+	"PUT /api/auth/me":                                      true,
+	"POST /api/auth/password":                               true,
+	"GET /api/workspaces":                                   true,
+	"POST /api/workspaces":                                  true,
+	"POST /api/workspaces/switch":                           true,
+	"PUT /api/workspace":                                    true,
+	"GET /api/workspace/members":                            true,
+	"PUT /api/workspace/members/{user_id}":                  true,
+	"DELETE /api/workspace/members/{user_id}":               true,
+	"POST /api/workspace/members/{user_id}/password-link":   true,
+	"POST /api/workspace/invites":                           true,
+	"DELETE /api/workspace/invites/{id}":                    true,
 }
 
 func mcpPathAllowed(path string) bool {
 	if !strings.HasPrefix(path, "/api/") || strings.Contains(path, "..") {
 		return false
 	}
-	for _, p := range []string{"/api/tokens", "/api/integrations/", "/api/telephony/", "/api/mcp", "/api/auth/login", "/api/auth/logout", "/api/voices/preview"} {
+	for _, p := range []string{"/api/tokens", "/api/integrations/", "/api/telephony/", "/api/mcp", "/api/auth/login", "/api/auth/logout", "/api/auth/password", "/api/voices/preview",
+		"/api/workspace", "/api/invites", "/api/password-links"} {
 		if strings.HasPrefix(path, p) {
 			return false
 		}
