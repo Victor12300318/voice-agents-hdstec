@@ -439,3 +439,82 @@ func TestVersionedDraftIsSharedBetweenMembers(t *testing.T) {
 		}
 	}
 }
+
+// Criar workspace gasta as chaves de voz da plataforma: a permissão só é concedida por quem a
+// tem, e ninguém muda a própria.
+func TestCreateWorkspacePermissionAndWorkspaceSettings(t *testing.T) {
+	ts, st := newTestServer(t)
+	sfx := randSuffix()
+	ownerEmail, adminEmail, thirdEmail := "ow-"+sfx+"@test.local", "ad-"+sfx+"@test.local", "th-"+sfx+"@test.local"
+	createOrg(t, st, "Perm "+sfx, ownerEmail, "senha-dono-123")
+	owner := login(t, ts.URL, ownerEmail, "senha-dono-123")
+	accept := func(email, role, pw string) *client {
+		t.Helper()
+		inv := invite(t, owner, email, role)
+		c := newClient(t, ts.URL)
+		if code := c.do("POST", "/api/invites/accept", map[string]string{"token": inv.LinkToken, "password": pw}, nil); code != http.StatusOK {
+			t.Fatalf("aceitar convite de %s: %d", email, code)
+		}
+		return c
+	}
+	admin := accept(adminEmail, store.RoleAdmin, "senha-admin-123")
+	accept(thirdEmail, store.RoleMember, "senha-third-123")
+	ownerID, adminID, thirdID := memberID(t, owner, ownerEmail), memberID(t, owner, adminEmail), memberID(t, owner, thirdEmail)
+
+	// Administrador convidado não cria workspaces nem concede a permissão a ninguém.
+	if code := admin.do("POST", "/api/workspaces", map[string]string{"name": "Não pode"}, nil); code != http.StatusForbidden {
+		t.Errorf("admin sem a permissão criando workspace: esperado 403, veio %d", code)
+	}
+	for name, id := range map[string]string{"outro membro": thirdID, "si mesmo": adminID} {
+		if code := admin.do("PUT", "/api/workspace/members/"+id, map[string]any{"can_create_workspaces": true}, nil); code != http.StatusForbidden {
+			t.Errorf("admin sem a permissão concedendo a %s: esperado 403, veio %d", name, code)
+		}
+	}
+	// Quem tem a permissão não tira (nem muda) a própria.
+	if code := owner.do("PUT", "/api/workspace/members/"+ownerID, map[string]any{"can_create_workspaces": false}, nil); code != http.StatusForbidden {
+		t.Errorf("dono mudando a própria permissão: esperado 403, veio %d", code)
+	}
+	// O dono concede: a partir daí o administrador cria.
+	if code := owner.do("PUT", "/api/workspace/members/"+adminID, map[string]any{"can_create_workspaces": true}, nil); code != http.StatusNoContent {
+		t.Fatalf("dono concedendo a permissão: %d", code)
+	}
+	if code := admin.do("POST", "/api/workspaces", map[string]string{"name": "Do admin " + sfx}, nil); code != http.StatusCreated {
+		t.Fatalf("admin com a permissão criando workspace: %d", code)
+	}
+
+	// Renomear o workspace.
+	if code := owner.do("PUT", "/api/workspace", map[string]string{"name": "   "}, nil); code != http.StatusBadRequest {
+		t.Errorf("nome vazio: esperado 400, veio %d", code)
+	}
+	if code := owner.do("PUT", "/api/workspace", map[string]string{"name": "Renomeado " + sfx}, nil); code != http.StatusOK {
+		t.Fatalf("renomear: %d", code)
+	}
+	var me meResp
+	owner.do("GET", "/api/auth/me", nil, &me)
+	if me.Organization.Name != "Renomeado "+sfx {
+		t.Fatalf("nome depois de renomear: %q", me.Organization.Name)
+	}
+
+	// Gerar um link novo para o mesmo e-mail invalida o anterior e mantém um só convite pendente.
+	target := "re-" + sfx + "@test.local"
+	first := invite(t, owner, target, store.RoleMember)
+	second := invite(t, owner, target, store.RoleMember)
+	anon := newClient(t, ts.URL)
+	if code := anon.do("POST", "/api/invites/lookup", map[string]string{"token": first.LinkToken}, nil); code != http.StatusNotFound {
+		t.Errorf("link antigo depois de gerar outro: esperado 404, veio %d", code)
+	}
+	if code := anon.do("POST", "/api/invites/lookup", map[string]string{"token": second.LinkToken}, nil); code != http.StatusOK {
+		t.Errorf("link novo: %d", code)
+	}
+	var list membersResp
+	owner.do("GET", "/api/workspace/members", nil, &list)
+	pending := 0
+	for _, i := range list.Invites {
+		if i.Email == target {
+			pending++
+		}
+	}
+	if pending != 1 {
+		t.Errorf("convites pendentes para o mesmo e-mail: %d", pending)
+	}
+}
