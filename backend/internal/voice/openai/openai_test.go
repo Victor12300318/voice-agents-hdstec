@@ -170,3 +170,53 @@ func TestOpenAILiveSpawnThinkingPolicyAndModelResolution(t *testing.T) {
 		t.Fatalf("esperava apenas ferramentas reais no Reasoner sem ativar_procedure, veio %+v", liveTools)
 	}
 }
+
+// Cada modelo GPT-Live do catálogo abre a sessão com o próprio id (um id fora da lista cairia no
+// gpt-live-1 sem avisar) e recebe a redação de delegação que o guia da OpenAI indica para ele.
+func TestOpenAILiveModelsResolveAndDelegationWording(t *testing.T) {
+	for model, want := range map[string]string{
+		"gpt-live-1": "gpt-live-1", "gpt-live-1.1": "gpt-live-1.1", "gpt-live-1.2": "gpt-live-1.2",
+		" GPT-Live-1.2 ": "gpt-live-1.2", "": "gpt-live-1", "gpt-live-9": "gpt-live-1",
+	} {
+		if got := resolveLiveModel(model); got != want {
+			t.Errorf("resolveLiveModel(%q) = %q, queria %q", model, got, want)
+		}
+	}
+	cat := New("").Catalog()
+	for _, m := range cat.Models {
+		if strings.HasPrefix(m.ID, "gpt-live") && resolveLiveModel(m.ID) != m.ID {
+			t.Errorf("o modelo %s está no catálogo mas abriria a sessão como %s", m.ID, resolveLiveModel(m.ID))
+		}
+	}
+	if !cat.HasModel("gpt-live-1.2") {
+		t.Error("o catálogo precisa oferecer o GPT-Live 1.2")
+	}
+	tools := []voice.ToolSpec{{Name: "consultar", Description: "Consulta."}}
+	for model, spawn := range map[string]bool{"gpt-live-1": true, "gpt-live-1.1": false, "gpt-live-1.2": false} {
+		p := buildLiveSpeakerInstructions(voice.SessionConfig{Model: model, Language: "pt-BR", SpeakerPrompt: "Você é a Ana.", Tools: tools}, "")
+		if got := strings.Contains(p, "<|SpawnThinking|>"); got != spawn {
+			t.Errorf("%s: <|SpawnThinking|> no prompt = %v, queria %v", model, got, spawn)
+		}
+		if got := strings.Contains(p, "Delegate to the backend when:"); got == spawn {
+			t.Errorf("%s: redação \"Delegate to the backend\" = %v, queria %v", model, got, !spawn)
+		}
+	}
+}
+
+// As vozes novas do GPT-Live só existem no protocolo Live: precisam constar nas duas listas, senão
+// seriam trocadas pela voz padrão.
+func TestOpenAILiveVoicesAreRegistered(t *testing.T) {
+	for _, id := range []string{"senda", "lino", "aabha", "sandeul", "bailin", "tanyang", "yaz", "orkun", "yomna", "nader", "bossa", "noeul"} {
+		if got := resolveLiveVoice(id); got != id {
+			t.Errorf("resolveLiveVoice(%q) = %q", id, got)
+		}
+		if !liveOnlyVoices[id] {
+			t.Errorf("%s precisa estar em liveOnlyVoices para a amostra de voz usar o protocolo Live", id)
+		}
+	}
+	for id := range liveOnlyVoices {
+		if resolveLiveVoice(id) != id {
+			t.Errorf("%s está em liveOnlyVoices mas não no catálogo de vozes", id)
+		}
+	}
+}

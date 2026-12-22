@@ -10,7 +10,7 @@ import (
 )
 
 // listVoiceLibrary busca na biblioteca de vozes de um provider (hoje, as vozes prontas do
-// Gemini 4 Live), com filtros por idioma, gênero, tom, uso indicado e texto livre.
+// Gemini Live 1 e do Gemini 4 Live), com filtros por idioma, gênero, tom, uso indicado e texto livre.
 func (s *Server) listVoiceLibrary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	provID := strings.TrimSpace(q.Get("provider"))

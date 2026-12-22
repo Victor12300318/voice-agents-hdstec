@@ -74,7 +74,7 @@ export type Option = {
   default?: boolean
 }
 
-/** Voz da biblioteca estendida de um provider (vozes prontas do Gemini 4 Live). */
+/** Voz da biblioteca estendida de um provider (vozes prontas do Gemini Live 1 e do 4 Live). */
 export type LibraryVoice = {
   id: string
   name: string
@@ -498,7 +498,7 @@ export type SystemToolsConfig = {
   speaker_prompt?: string
   personality_packs?: string[]
   reasoning_effort?: string
-  /** Raciocínio em segundo plano do Gemini 4 Live: '' (rápido), 'low' ou 'medium'. */
+  /** Raciocínio em segundo plano do Gemini Live 1 e do 4 Live: '' (rápido), 'low' ou 'medium'. */
   thinking_level?: string
 }
 

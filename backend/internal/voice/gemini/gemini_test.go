@@ -4,13 +4,15 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"voiceagent/internal/voice"
 )
 
-// Testes contra a API real. Rodam só com TEST_GEMINI_API_KEY definido.
+// Testes contra a API real. Rodam só com TEST_GEMINI_API_KEY definido. TEST_GEMINI_MODEL troca
+// o modelo (padrão: Gemini Live 1) e TEST_GEMINI_VOICE a voz.
 func connect(t *testing.T, cfg voice.SessionConfig) voice.Session {
 	t.Helper()
 	key := os.Getenv("TEST_GEMINI_API_KEY")
@@ -23,11 +25,18 @@ func connect(t *testing.T, cfg voice.SessionConfig) voice.Session {
 		t.Fatal(err)
 	}
 	if cfg.Model == "" {
-		cfg.Model = modelGemini4Live
+		cfg.Model = modelGeminiLive1
+		if m := os.Getenv("TEST_GEMINI_MODEL"); m != "" {
+			cfg.Model = m
+		}
 	}
 	if cfg.Voice == "" {
 		cfg.Voice = "Kore"
+		if v := os.Getenv("TEST_GEMINI_VOICE"); v != "" {
+			cfg.Voice = v
+		}
 	}
+	t.Logf("modelo=%s voz=%s raciocínio=%q", cfg.Model, cfg.Voice, cfg.ThinkingLevel)
 	s, err := p.Connect(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +116,7 @@ func TestLiveCallsTool(t *testing.T) {
 
 // Numa ligação o áudio do Caller continua chegando enquanto o resultado da Tool é enviado. Os dois
 // envios saem de goroutines diferentes e já derrubaram o processo ("concurrent write to websocket
-// connection"); aqui o áudio vai no caminho de telefone (8 kHz) do Gemini 4 Live.
+// connection"); aqui o áudio vai no caminho de telefone (8 kHz) do Gemini Live 1 e do 4 Live.
 func TestLivePhoneAudioWhileToolResultIsSent(t *testing.T) {
 	s := connect(t, voice.SessionConfig{
 		TelephonyAudio: true,
@@ -142,6 +151,62 @@ func TestLivePhoneAudioWhileToolResultIsSent(t *testing.T) {
 	t.Logf("calls=%+v áudio=%d transcrição=%q", calls, audio, transcript)
 	if len(calls) == 0 || calls[0].Name != "consultar_boleto" {
 		t.Fatalf("esperava chamada a consultar_boleto, veio %+v", calls)
+	}
+}
+
+// Com raciocínio em segundo plano as Tools rodam sem bloquear e o modelo pode narrar o progresso
+// antes da resposta: o turno só termina depois do resultado, com a resposta falada.
+func TestLiveCallsToolWhileThinking(t *testing.T) {
+	s := connect(t, voice.SessionConfig{
+		ThinkingLevel: "low",
+		SystemPrompt:  "Você é um atendente. Para consultar boletos, SEMPRE use a ferramenta consultar_boleto. Responda em português do Brasil.",
+		Tools: []voice.ToolSpec{{
+			Name:        "consultar_boleto",
+			Description: "Consulta o boleto em aberto de um cliente pelo CPF.",
+			Parameters:  []voice.Param{{Name: "cpf", Type: "string", Description: "CPF do cliente, só números", Required: true}},
+		}},
+	})
+	if err := s.SendText("Meu CPF é 12345678900. Qual o valor do meu boleto em aberto?"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	var transcript string
+	var calls []voice.ToolCall
+	turns, audio := 0, 0
+	timeout := time.After(60 * time.Second)
+	for done := false; !done; {
+		select {
+		case ev, ok := <-s.Events():
+			if !ok {
+				t.Fatal("canal fechado antes do fim do turno")
+			}
+			switch ev.Type {
+			case voice.EventAudio:
+				audio += len(ev.Audio)
+			case voice.EventAgentTranscript:
+				transcript += ev.Text
+			case voice.EventToolCall:
+				calls = append(calls, *ev.ToolCall)
+				t.Logf("%.1fs Tool %s %v (transcrição até aqui: %q)", time.Since(start).Seconds(), ev.ToolCall.Name, ev.ToolCall.Args, transcript)
+				if err := s.SendToolResult(*ev.ToolCall, map[string]any{"success": true, "data": map[string]any{"valor": "312,50", "vencimento": "10/10/2026"}}); err != nil {
+					t.Fatal(err)
+				}
+			case voice.EventTurnComplete:
+				turns++
+				t.Logf("%.1fs fim de turno %d (áudio=%d, Tools=%d)", time.Since(start).Seconds(), turns, audio, len(calls))
+				if len(calls) > 0 && strings.Contains(transcript, "312") {
+					done = true
+				}
+			case voice.EventClosed:
+				t.Fatalf("sessão fechada: %v", ev.Err)
+			}
+		case <-timeout:
+			t.Fatalf("timeout; Tools=%d fins de turno=%d transcrição=%q", len(calls), turns, transcript)
+		}
+	}
+	t.Logf("transcrição=%q", transcript)
+	if len(calls) != 1 || calls[0].Name != "consultar_boleto" {
+		t.Fatalf("esperava uma chamada a consultar_boleto, veio %+v", calls)
 	}
 }
 

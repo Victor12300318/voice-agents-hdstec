@@ -31,7 +31,7 @@ func Calculate(provider, model string, usage voice.Usage, durationMS int64) Cost
 	modelLower := strings.ToLower(model)
 	providerLower := strings.ToLower(provider)
 
-	// GPT-Live 1: cobrado por segundo ($0.05/min de sessão de voz) + tokens de texto do backend Responses
+	// GPT-Live (1, 1.1 e 1.2): cobrado por segundo ($0.05/min de sessão de voz) + tokens de texto do backend Responses
 	if strings.Contains(modelLower, "gpt-live") {
 		durationMinutes := float64(durationMS) / 60000.0
 		if durationMinutes > 0 {
@@ -53,7 +53,8 @@ func Calculate(provider, model string, usage voice.Usage, durationMS int64) Cost
 	if usage.TotalTokens > 0 || usage.InputAudioTokens > 0 || usage.OutputAudioTokens > 0 {
 		switch {
 		case providerLower == "gemini_live" || strings.Contains(modelLower, "gemini"):
-			// Preços oficiais do Gemini 4 Live e do 3.8 Live (os mesmos por token):
+			// Preços oficiais do Gemini Live 1, do 4 Live e do 3.8 Live (os mesmos por token). O Live 1
+			// cobra menos pela entrada em cache, que não é separada aqui: o valor é um teto.
 			// Input Text: $0.75 / 1M
 			// Input Audio: $3.00 / 1M
 			// Output Text: $4.50 / 1M

@@ -13,8 +13,8 @@ import (
 )
 
 // A biblioteca de vozes prontas do Gemini (mais de 2.000, em dezenas de idiomas) vale só para o
-// Gemini 4 Live. Ela é carregada na subida e mantida em memória: a validação do Agent roda a cada
-// leitura e não pode depender de uma chamada externa.
+// Gemini Live 1 e o Gemini 4 Live. Ela é carregada na subida e mantida em memória: a validação do
+// Agent roda a cada leitura e não pode depender de uma chamada externa.
 const (
 	voiceLibraryURL     = "https://generativelanguage.googleapis.com/v1beta/voices"
 	voiceLibraryRefresh = 6 * time.Hour
@@ -42,9 +42,9 @@ func (l *voiceLibrary) set(vs []voice.LibraryVoice) {
 // LibraryVoices devolve a biblioteca em memória (não chama o provider).
 func (p *Provider) LibraryVoices() ([]voice.LibraryVoice, bool) { return p.library.get() }
 
-// LibraryModels: só o Gemini 4 Live fala com as vozes da biblioteca. Os modelos 3.8 aceitam
-// qualquer nome sem erro e trocam a voz em silêncio.
-func (p *Provider) LibraryModels() []string { return []string{modelGemini4Live} }
+// LibraryModels: só o Gemini Live 1 e o Gemini 4 Live falam com as vozes da biblioteca. Os
+// modelos 3.8 aceitam qualquer nome sem erro e trocam a voz em silêncio.
+func (p *Provider) LibraryModels() []string { return []string{modelGeminiLive1, modelGemini4Live} }
 
 // keepVoiceLibrary carrega a biblioteca e a renova de tempos em tempos. Se o provider falhar,
 // a cópia anterior continua valendo.

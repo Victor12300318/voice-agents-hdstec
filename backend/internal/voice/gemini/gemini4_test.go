@@ -14,6 +14,13 @@ func TestThinkingLevel(t *testing.T) {
 		want         genai.ThinkingLevel
 		on           bool
 	}{
+		// Gemini Live 1: mesma regra do Gemini 4 Live.
+		{modelGeminiLive1, "", "", false},
+		{modelGeminiLive1, "minimal", "", false},
+		{modelGeminiLive1, "low", genai.ThinkingLevelLow, true},
+		{modelGeminiLive1, "medium", genai.ThinkingLevelMedium, true},
+		{modelGeminiLive1, "high", genai.ThinkingLevelHigh, true},
+		{modelGeminiLive1, "xhigh", genai.ThinkingLevelHigh, true}, // a API recusa XHIGH
 		// Gemini 4 Live: rápido por padrão, raciocina só quando pedido.
 		{modelGemini4Live, "", "", false},
 		{modelGemini4Live, "none", "", false},
@@ -47,6 +54,8 @@ func TestDeclarationsBlockingMatrix(t *testing.T) {
 		thinking bool
 		blocking bool
 	}{
+		{modelGeminiLive1, false, true},
+		{modelGeminiLive1, true, false},
 		{modelGemini4Live, false, true},
 		{modelGemini4Live, true, false},
 		{"gemini-3.8-live", false, true},
@@ -79,14 +88,26 @@ func TestHalveRate(t *testing.T) {
 	}
 }
 
-func TestGemini4LiveIsDefaultModel(t *testing.T) {
+func TestGeminiLive1IsDefaultModel(t *testing.T) {
 	cat := (&Provider{}).Catalog()
-	if !cat.HasModel(modelGemini4Live) || !cat.HasModel("gemini-3.8-live") {
-		t.Fatal("o catálogo precisa oferecer o Gemini 4 Live sem tirar o 3.8")
+	if !cat.HasModel(modelGeminiLive1) || !cat.HasModel(modelGemini4Live) || !cat.HasModel("gemini-3.8-live") {
+		t.Fatal("o catálogo precisa oferecer o Gemini Live 1 sem tirar o 4 Live nem o 3.8")
 	}
 	for _, m := range cat.Models {
-		if m.Default != (m.ID == modelGemini4Live) {
+		if m.Default != (m.ID == modelGeminiLive1) {
 			t.Errorf("modelo padrão errado: %+v", m)
+		}
+	}
+}
+
+// O áudio de telefone vai em 8 kHz nos dois modelos da geração atual, e só neles.
+func TestUnifiedLiveModels(t *testing.T) {
+	for model, want := range map[string]bool{
+		modelGeminiLive1: true, modelGemini4Live: true,
+		"gemini-3.8-live": false, "gemini-3.8-live-extended-thinking": false, "gemini-live-duplex-1": false, "": false,
+	} {
+		if got := unifiedLive(model); got != want {
+			t.Errorf("unifiedLive(%q) = %v, queria %v", model, got, want)
 		}
 	}
 }

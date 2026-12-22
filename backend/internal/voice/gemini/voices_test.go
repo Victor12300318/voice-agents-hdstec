@@ -56,7 +56,7 @@ func TestLibraryStartsUnloaded(t *testing.T) {
 	if vs, loaded := p.LibraryVoices(); loaded || len(vs) != 0 {
 		t.Error("antes da primeira carga a biblioteca precisa dizer que não carregou")
 	}
-	if ms := p.LibraryModels(); len(ms) != 1 || ms[0] != modelGemini4Live {
+	if ms := p.LibraryModels(); len(ms) != 2 || ms[0] != modelGeminiLive1 || ms[1] != modelGemini4Live {
 		t.Errorf("modelos da biblioteca: %v", ms)
 	}
 }

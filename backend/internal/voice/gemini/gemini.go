@@ -21,10 +21,22 @@ const ProviderID = "gemini_live"
 // Modelos Live com saída de áudio nativa (docs: ai.google.dev/gemini-api/docs/live-api/capabilities).
 // modelGemini4Live reúne numa só os dois modelos 3.8: responde rápido por padrão e raciocina em
 // segundo plano quando o Agent pede um nível de raciocínio (baixo, médio ou alto).
-const modelGemini4Live = "gemini-4-live"
+// modelGeminiLive1 é o sucessor dele (dezembro de 2026), com a mesma configuração de sessão.
+const (
+	modelGeminiLive1 = "gemini-live-1"
+	modelGemini4Live = "gemini-4-live"
+)
+
+// unifiedLive diz se o modelo é da geração que junta modo rápido e raciocínio opcional num só
+// endpoint (Gemini Live 1 e Gemini 4 Live). Eles compartilham nível de raciocínio, Tools
+// bloqueantes no modo rápido, áudio de telefone em 8 kHz e a biblioteca de vozes.
+func unifiedLive(model string) bool {
+	return model == modelGeminiLive1 || model == modelGemini4Live
+}
 
 var models = []voice.Option{
-	{ID: modelGemini4Live, Label: "Gemini 4 Live", Description: "Mais recente: detecção de fala ajustada para telefone e raciocínio em segundo plano opcional", Default: true},
+	{ID: modelGeminiLive1, Label: "Gemini Live 1", Description: "Mais recente: conclui melhor tarefas de várias etapas com ferramentas e mantém a voz estável em ligações longas", Default: true},
+	{ID: modelGemini4Live, Label: "Gemini 4 Live", Description: "Geração anterior, mesma configuração e mesmo preço do Gemini Live 1"},
 	{ID: "gemini-3.8-live", Label: "Gemini 3.8 Live", Description: "Geração anterior, voz de baixa latência"},
 	{ID: "gemini-3.8-live-extended-thinking", Label: "Gemini 3.8 Live Extended Thinking", Description: "Geração anterior, com raciocínio contínuo em segundo plano"},
 	{ID: "gemini-3.1-flash-live-preview", Label: "Gemini 3.1 Flash Live (preview, legado)"},
@@ -142,20 +154,20 @@ func (p *Provider) Connect(ctx context.Context, cfg voice.SessionConfig) (voice.
 		return nil, fmt.Errorf("gemini live connect: %w", err)
 	}
 	sess := &session{s: s, events: make(chan voice.Event, 256), startedTime: time.Now(),
-		phone8k: cfg.TelephonyAudio && cfg.Model == modelGemini4Live}
+		phone8k: cfg.TelephonyAudio && unifiedLive(cfg.Model)}
 	go sess.readLoop()
 	return sess, nil
 }
 
 // thinkingLevel resolve o raciocínio em segundo plano do modelo.
-//   - gemini-4-live: só raciocina quando o Agent pede baixo, médio ou alto; sem nível (ou com
-//     "none"/"minimal") fica no modo rápido, que é o padrão do modelo.
+//   - gemini-live-1 e gemini-4-live: só raciocinam quando o Agent pede baixo, médio ou alto; sem
+//     nível (ou com "none"/"minimal") ficam no modo rápido, que é o padrão do modelo.
 //   - gemini-3.8-live-extended-thinking: sempre raciocina (médio quando não há nível).
 //   - demais modelos: não aceitam nível.
 func thinkingLevel(model, level string) (genai.ThinkingLevel, bool) {
 	lv := strings.ToUpper(strings.TrimSpace(level))
 	switch {
-	case model == modelGemini4Live:
+	case unifiedLive(model):
 		switch lv {
 		case "LOW":
 			return genai.ThinkingLevelLow, true
@@ -181,7 +193,7 @@ func declarations(model string, thinking bool, tools []voice.ToolSpec) []*genai.
 	// Os modelos Live chamam Tools de forma assíncrona por padrão. No modo rápido pedimos o modo
 	// bloqueante, para o Agent esperar o resultado antes de responder. Com raciocínio em segundo
 	// plano a API só aceita chamadas assíncronas (bloqueante dá erro).
-	blocking := !thinking && (model == modelGemini4Live || strings.HasPrefix(model, "gemini-3.8-live"))
+	blocking := !thinking && (unifiedLive(model) || strings.HasPrefix(model, "gemini-3.8-live"))
 	out := make([]*genai.FunctionDeclaration, 0, len(tools))
 	for _, t := range tools {
 		var schema map[string]any
@@ -232,7 +244,7 @@ type session struct {
 	firstMessagePrimed       bool
 	startedTime              time.Time
 	firstOutputAudioReceived atomic.Bool
-	// phone8k: chamada telefônica no gemini-4-live. O áudio vai na taxa original da linha (8 kHz),
+	// phone8k: chamada telefônica no Gemini Live 1 ou 4 Live. O áudio vai na taxa original da linha (8 kHz),
 	// que é quando o modelo usa a detecção de fala ajustada para telefone.
 	phone8k bool
 	rem16k  []byte // amostra de 16 kHz que sobrou sem par (protegido por sendMu)

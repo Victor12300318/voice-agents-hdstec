@@ -25,7 +25,8 @@ const ProviderID = "openai_realtime"
 
 var models = []voice.Option{
 	{ID: "gpt-live-1", Label: "GPT-Live 1", Description: "Modelo full-duplex de voz ultra-natural da OpenAI ($0.05/min)", Default: true},
-	{ID: "gpt-live-1.1", Label: "GPT-Live 1.1", Description: "Versão mais recente do GPT-Live, mesmo preço ($0.05/min)"},
+	{ID: "gpt-live-1.1", Label: "GPT-Live 1.1", Description: "Pronúncia e sotaque mais consistentes que o GPT-Live 1, mesmo preço ($0.05/min)"},
+	{ID: "gpt-live-1.2", Label: "GPT-Live 1.2", Description: "Versão mais recente do GPT-Live, mesmo preço em chamadas de voz ($0.05/min)"},
 	{ID: "gpt-realtime-2.1", Label: "GPT Realtime 2.1", Description: "Última geração OpenAI Realtime de baixa latência"},
 	{ID: "gpt-realtime-2.1-mini", Label: "GPT Realtime 2.1 Mini", Description: "Ultra-rápido e econômico de nova geração"},
 	{ID: "gpt-realtime", Label: "GPT Realtime", Description: "Modelo estável de produção"},
@@ -114,6 +115,16 @@ var voices = []voice.Option{
 	{ID: "harema", Label: "Harema (Japonês)", Description: "Voz natural do GPT-Live, nativa em japonês"},
 	{ID: "shida", Label: "Shida (Japonês)", Description: "Voz natural do GPT-Live, nativa em japonês"},
 	{ID: "noeul", Label: "Noeul (Coreano)", Description: "Voz natural do GPT-Live, nativa em coreano"},
+	{ID: "senda", Label: "Senda (Espanhol)", Description: "Voz natural do GPT-Live, nativa em espanhol da Espanha"},
+	{ID: "lino", Label: "Lino (Espanhol)", Description: "Voz natural do GPT-Live, nativa em espanhol da Espanha"},
+	{ID: "aabha", Label: "Aabha (Inglês)", Description: "Voz natural do GPT-Live, nativa em inglês da Índia"},
+	{ID: "sandeul", Label: "Sandeul (Coreano)", Description: "Voz natural do GPT-Live, nativa em coreano"},
+	{ID: "bailin", Label: "Bailin (Mandarim)", Description: "Voz natural do GPT-Live, nativa em mandarim"},
+	{ID: "tanyang", Label: "Tanyang (Mandarim)", Description: "Voz natural do GPT-Live, nativa em mandarim"},
+	{ID: "yaz", Label: "Yaz (Turco)", Description: "Voz natural do GPT-Live, nativa em turco"},
+	{ID: "orkun", Label: "Orkun (Turco)", Description: "Voz natural do GPT-Live, nativa em turco"},
+	{ID: "yomna", Label: "Yomna (Árabe)", Description: "Voz natural do GPT-Live, nativa em árabe do Egito"},
+	{ID: "nader", Label: "Nader (Árabe)", Description: "Voz natural do GPT-Live, nativa em árabe do Egito"},
 	{ID: "alloy", Label: "Alloy", Description: "Neutra e equilibrada"},
 	{ID: "ash", Label: "Ash", Description: "Suave e relaxada"},
 	{ID: "ballad", Label: "Ballad", Description: "Calorosa e expressiva"},
@@ -163,6 +174,16 @@ var liveOnlyVoices = map[string]bool{
 	"harema":     true,
 	"shida":      true,
 	"noeul":      true,
+	"senda":      true,
+	"lino":       true,
+	"aabha":      true,
+	"sandeul":    true,
+	"bailin":     true,
+	"tanyang":    true,
+	"yaz":        true,
+	"orkun":      true,
+	"yomna":      true,
+	"nader":      true,
 }
 
 var languages = []voice.Option{
@@ -218,11 +239,12 @@ func resolveRealtimeVoice(v string) string {
 }
 
 // resolveLiveModel devolve o modelo GPT-Live pedido; qualquer valor fora da família (ou vazio,
-// como na amostra de voz) cai no gpt-live-1.
+// como na amostra de voz) cai no gpt-live-1. Um modelo novo precisa entrar aqui: sem isso a
+// sessão abriria no gpt-live-1 sem avisar.
 func resolveLiveModel(m string) string {
-	switch strings.ToLower(strings.TrimSpace(m)) {
-	case "gpt-live-1.1":
-		return "gpt-live-1.1"
+	switch id := strings.ToLower(strings.TrimSpace(m)); id {
+	case "gpt-live-1.1", "gpt-live-1.2":
+		return id
 	default:
 		return "gpt-live-1"
 	}
@@ -536,7 +558,7 @@ Regras de fala e condução (Português do Brasil):
 			sb.WriteString(fmt.Sprintf("- Tool [%s]: %s\n", t.Name, desc))
 		}
 		// O guia de prompting da OpenAI usa redações diferentes por modelo: o GPT-Live 1 delega
-		// gerando <|SpawnThinking|>; o GPT-Live 1.1 espera "Delegate to the backend".
+		// gerando <|SpawnThinking|>; o GPT-Live 1.1 e o 1.2 esperam "Delegate to the backend".
 		delegateWhen, doNotDelegateWhen := "Generate <|SpawnThinking|> when:", "Do not generate <|SpawnThinking|> when:"
 		if resolveLiveModel(cfg.Model) != "gpt-live-1" {
 			delegateWhen, doNotDelegateWhen = "Delegate to the backend when:", "Do not delegate when:"

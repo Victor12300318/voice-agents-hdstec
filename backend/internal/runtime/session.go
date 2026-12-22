@@ -95,8 +95,8 @@ func (ps *preparedSession) cleanup() {
 	}
 }
 
-// thinkingLevelFor é o nível de raciocínio em segundo plano que vai para o provider. O Gemini 4
-// Live usa o campo próprio do Agent; só o modelo antigo de Extended Thinking continua lendo o
+// thinkingLevelFor é o nível de raciocínio em segundo plano que vai para o provider. O Gemini Live 1
+// e o 4 Live usam o campo próprio do Agent; só o modelo antigo de Extended Thinking continua lendo o
 // esforço do Reasoner, que era de onde ele vinha.
 func thinkingLevelFor(cfg store.AgentConfig) string {
 	if lv := strings.TrimSpace(cfg.SystemToolsConfig.ThinkingLevel); lv != "" {
