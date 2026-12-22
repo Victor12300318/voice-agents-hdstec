@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -172,7 +171,7 @@ func TestLiveCallsToolWhileThinking(t *testing.T) {
 	start := time.Now()
 	var transcript string
 	var calls []voice.ToolCall
-	turns, audio := 0, 0
+	turns, audio, audioAfterTool := 0, 0, 0
 	timeout := time.After(60 * time.Second)
 	for done := false; !done; {
 		select {
@@ -183,6 +182,9 @@ func TestLiveCallsToolWhileThinking(t *testing.T) {
 			switch ev.Type {
 			case voice.EventAudio:
 				audio += len(ev.Audio)
+				if len(calls) > 0 {
+					audioAfterTool += len(ev.Audio)
+				}
 			case voice.EventAgentTranscript:
 				transcript += ev.Text
 			case voice.EventToolCall:
@@ -194,7 +196,8 @@ func TestLiveCallsToolWhileThinking(t *testing.T) {
 			case voice.EventTurnComplete:
 				turns++
 				t.Logf("%.1fs fim de turno %d (áudio=%d, Tools=%d)", time.Since(start).Seconds(), turns, audio, len(calls))
-				if len(calls) > 0 && strings.Contains(transcript, "312") {
+				// A resposta falada vem depois do resultado da Tool; o valor pode sair por extenso.
+				if len(calls) > 0 && audioAfterTool > 0 {
 					done = true
 				}
 			case voice.EventClosed:
