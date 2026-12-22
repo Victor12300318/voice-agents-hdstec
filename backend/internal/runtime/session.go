@@ -76,6 +76,11 @@ type preparedSession struct {
 	deferredEvents        []deferredConvEvent
 	// ragKBIDs: Knowledge Bases atendidas por busca (opção knowledge_rag do Agent).
 	ragKBIDs []string
+	// Tempos da preparação, para o evento call_setup da linha do tempo.
+	webhookMS int64
+	connectMS int64
+	prepareMS int64
+	readyAt   time.Time
 }
 
 func (ps *preparedSession) cleanup() {
@@ -116,6 +121,7 @@ func (rt *Runtime) prepareSession(
 	prov voice.Provider,
 	deferFirstMessage bool,
 ) (*preparedSession, error) {
+	prepareStarted := time.Now()
 	ps := &preparedSession{
 		allVars:               map[string]string{},
 		procsMap:              make(map[string]store.ProcedureSnapshot),
@@ -137,6 +143,7 @@ func (rt *Runtime) prepareSession(
 	if cfg.InitiationWebhookURL != "" {
 		var initRes variables.InitiationResult
 		var initErr error
+		webhookStarted := time.Now()
 
 		if prefRes, ok, prefErr := rt.consumePrefetchedInitiation(ctx, callSid); ok {
 			initRes, initErr = prefRes, prefErr
@@ -162,6 +169,7 @@ func (rt *Runtime) prepareSession(
 				cfg.Variables,
 			)
 		}
+		ps.webhookMS = time.Since(webhookStarted).Milliseconds()
 
 		if initErr != nil {
 			if rt.Log != nil {
@@ -467,6 +475,7 @@ func (rt *Runtime) prepareSession(
 	ps.systemPrompt = systemPrompt
 	ps.reasonerPrompt = reasonerPrompt
 
+	connectStarted := time.Now()
 	provSess, err := prov.Connect(ctx, voice.SessionConfig{
 		AgentName:          cfg.Name,
 		Model:              cfg.Model,
@@ -498,6 +507,9 @@ func (rt *Runtime) prepareSession(
 	}
 
 	ps.provSess = provSess
+	ps.connectMS = time.Since(connectStarted).Milliseconds()
+	ps.prepareMS = time.Since(prepareStarted).Milliseconds()
+	ps.readyAt = time.Now()
 	return ps, nil
 }
 
@@ -630,8 +642,11 @@ func (rt *Runtime) RunSessionWithOptions(
 
 	// 2. Consome sessão pré-aquecida durante o webhook da telefonia (se disponível) ou prepara/conecta agora
 	var ps *preparedSession
+	usedPrewarm := false
+	setupWaitStarted := time.Now()
 	if prewarmPS, wasPrewarmed, prewarmErr := rt.consumePrewarmedCall(ctx, opts.CallSid); wasPrewarmed && prewarmErr == nil && prewarmPS != nil && prewarmPS.provSess != nil {
 		ps = prewarmPS
+		usedPrewarm = true
 		ps.allVars["system__conversation_id"] = ids.Encode(ids.Conversation, conv.ID)
 	} else {
 		if prewarmPS != nil {
@@ -686,6 +701,19 @@ func (rt *Runtime) RunSessionWithOptions(
 	for _, dev := range ps.deferredEvents {
 		recordEventAsync(dev.Type, dev.Payload)
 	}
+	// call_setup mostra onde foi o tempo antes de o Agent poder falar. waited_ms é quanto a chamada
+	// já conectada ficou esperando a sessão; ready_ahead_ms é quanto a sessão esperou pela chamada.
+	setupEvent := map[string]any{
+		"prewarmed":  usedPrewarm,
+		"prepare_ms": ps.prepareMS,
+		"webhook_ms": ps.webhookMS,
+		"connect_ms": ps.connectMS,
+		"waited_ms":  time.Since(setupWaitStarted).Milliseconds(),
+	}
+	if usedPrewarm && !ps.readyAt.IsZero() && !ps.readyAt.After(startedAt) {
+		setupEvent["ready_ahead_ms"] = startedAt.Sub(ps.readyAt).Milliseconds()
+	}
+	recordEventAsync("call_setup", setupEvent)
 
 	defer func() {
 		for _, ms := range mcpSessions {
@@ -1185,6 +1213,7 @@ func (rt *Runtime) RunSessionWithOptions(
 	// Goroutine A: Provider -> Navegador
 	go func() {
 		defer cancelSession()
+		firstAudioLogged := false
 		for {
 			curSess := getProvSess()
 			select {
@@ -1201,6 +1230,11 @@ func (rt *Runtime) RunSessionWithOptions(
 				case voice.EventAudio:
 					if callEnding.Load() || skipTurnActive() {
 						continue
+					}
+					if !firstAudioLogged {
+						// Momento em que o Caller começa a ouvir o Agent, contado da conexão da chamada.
+						firstAudioLogged = true
+						recordEventAsync("first_audio", map[string]any{"ms_after_start": time.Since(startedAt).Milliseconds()})
 					}
 					if turnAgentAudioBytes == 0 {
 						turnFirstAudioAt = time.Now()

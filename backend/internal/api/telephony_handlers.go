@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"voiceagent/internal/runtime"
@@ -26,6 +27,9 @@ func (s *Server) resolveBaseWSURL(r *http.Request) string {
 	}
 	return strings.TrimSuffix(baseWS, "/")
 }
+
+// twilioAnswerWait é o máximo que o webhook da Twilio espera o Agent ficar pronto antes de atender.
+var twilioAnswerWait = 4 * time.Second
 
 func (s *Server) handleJambonzWebhook(w http.ResponseWriter, r *http.Request) {
 	var req telephony.JambonzWebhookRequest
@@ -219,6 +223,12 @@ func (s *Server) handleTwilioWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.Runtime != nil {
 		if prov, pErr := s.Voices.Get(cfg.Provider); pErr == nil {
 			s.Runtime.PrewarmCall(callSid, phone.OrganizationID, agent.ID, from, to, cfg, prov)
+			// A Twilio só atende a chamada quando recebe o TwiML. Segurar a resposta enquanto a
+			// sessão é preparada deixa quem liga ouvindo o toque em vez de silêncio depois do
+			// atendimento, como já acontece no SIP direto. O limite da Twilio é 15 s.
+			holdStarted := time.Now()
+			ready := s.Runtime.WaitPrewarm(r.Context(), callSid, twilioAnswerWait)
+			s.Log.Info("twilio_answer_hold", "call_sid", callSid, "ready", ready, "held_ms", time.Since(holdStarted).Milliseconds())
 		} else {
 			s.Runtime.PrefetchInitiation(callSid, agent.ID, from, to, cfg)
 		}

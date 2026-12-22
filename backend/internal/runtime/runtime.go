@@ -116,6 +116,25 @@ func (rt *Runtime) PrewarmReady(callSid string) <-chan struct{} {
 	return done
 }
 
+// WaitPrewarm espera a sessão pré-aquecida desta chamada ficar pronta (ou falhar), no máximo max.
+// A telefonia usa isto para só atender quando o Agent já pode falar: quem liga ouve o toque de
+// chamada em vez de silêncio. Devolve false se o tempo acabou ou o pedido foi cancelado.
+func (rt *Runtime) WaitPrewarm(ctx context.Context, callSid string, max time.Duration) bool {
+	if rt == nil || callSid == "" {
+		return false
+	}
+	timer := time.NewTimer(max)
+	defer timer.Stop()
+	select {
+	case <-rt.PrewarmReady(callSid):
+		return true
+	case <-timer.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (rt *Runtime) consumePrewarmedCall(ctx context.Context, callSid string) (*preparedSession, bool, error) {
 	if rt == nil || callSid == "" {
 		return nil, false, nil
