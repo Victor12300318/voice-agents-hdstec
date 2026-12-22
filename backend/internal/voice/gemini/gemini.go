@@ -154,7 +154,7 @@ func (p *Provider) Connect(ctx context.Context, cfg voice.SessionConfig) (voice.
 		return nil, fmt.Errorf("gemini live connect: %w", err)
 	}
 	sess := &session{s: s, events: make(chan voice.Event, 256), startedTime: time.Now(),
-		phone8k: cfg.TelephonyAudio && unifiedLive(cfg.Model)}
+		phone8k: cfg.TelephonyAudio && unifiedLive(cfg.Model), midSpeechTools: unifiedLive(cfg.Model)}
 	go sess.readLoop()
 	return sess, nil
 }
@@ -248,9 +248,15 @@ type session struct {
 	// que é quando o modelo usa a detecção de fala ajustada para telefone.
 	phone8k bool
 	rem16k  []byte // amostra de 16 kHz que sobrou sem par (protegido por sendMu)
+	// midSpeechTools: o Gemini Live 1 e o 4 Live entregam o áudio no ritmo da fala e chamam a Tool
+	// no meio da frase (medido: a de encerrar chega com ~1 s de uma despedida de ~4 s).
+	midSpeechTools bool
 }
 
 func (s *session) FirstMessagePrimed() bool { return s.firstMessagePrimed }
+
+// CallsToolsMidSpeech implementa voice.MidSpeechToolCaller.
+func (s *session) CallsToolsMidSpeech() bool { return s.midSpeechTools }
 
 func (s *session) TriggerFirstMessage(firstMessage string) error {
 	fm := strings.TrimSpace(firstMessage)

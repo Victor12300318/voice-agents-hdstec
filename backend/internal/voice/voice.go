@@ -179,6 +179,13 @@ type ReasonerPromptUpdater interface {
 	UpdateReasonerPrompt(reasonerPrompt string) error
 }
 
+// MidSpeechToolCaller é implementado por sessões cujo modelo pode chamar uma Tool enquanto ainda
+// fala e entrega o áudio no ritmo da fala (Gemini Live 1 e Gemini 4 Live): depois da chamada
+// ainda chega áudio da mesma frase. Nos outros modelos a frase inteira chega antes da chamada.
+type MidSpeechToolCaller interface {
+	CallsToolsMidSpeech() bool
+}
+
 type Provider interface {
 	Catalog() Catalog
 	Connect(ctx context.Context, cfg SessionConfig) (Session, error)

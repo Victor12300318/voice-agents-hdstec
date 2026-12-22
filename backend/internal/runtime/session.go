@@ -1814,7 +1814,28 @@ func (rt *Runtime) RunSessionWithOptions(
 
 						ignoringCallerAudio.Store(true)
 
-						if turnAgentAudioBytes > 0 {
+						if msc, ok := getProvSess().(voice.MidSpeechToolCaller); ok && msc.CallsToolsMidSpeech() && turnAgentAudioBytes > 0 {
+							// O modelo chamou end_call no meio da despedida e o resto da frase ainda vai chegar:
+							// cortar agora deixaria o Caller ouvir só o começo dela. O desligamento fica para o
+							// fim do turno. Nenhum resultado é devolvido, então o modelo não ganha um turno novo.
+							pendingHangupAfterTurn = true
+							pendingHangupReason = "agent_ended"
+							go func() {
+								// Com o raciocínio ligado o fim do turno não chega sem o resultado da Tool
+								// (medido): desliga quando a fala recebida terminar de tocar e nada mais chegar.
+								deadline := time.Now().Add(12 * time.Second)
+								for time.Now().Before(deadline) && sessionCtx.Err() == nil {
+									time.Sleep(200 * time.Millisecond)
+									playbackMu.Lock()
+									idle := time.Since(agentPlaybackEndsAt)
+									playbackMu.Unlock()
+									if idle > 1500*time.Millisecond {
+										break
+									}
+								}
+								terminate("completed", "agent_ended")
+							}()
+						} else if turnAgentAudioBytes > 0 {
 							// O agente JÁ falou a despedida neste turno antes de chamar end_call.
 							// Bloqueia imediatamente qualquer fala extra do modelo (como "The call has been terminated"),
 							// aguarda o áudio da despedida terminar de tocar no buffer da Twilio/navegador e desliga!
