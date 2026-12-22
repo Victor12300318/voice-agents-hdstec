@@ -19,11 +19,13 @@ import {
   MoreHorizontal,
   Activity,
   Plus,
+  Radio,
 } from 'lucide-react'
 import { api, type Me, type Agent } from './api'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Conversations from './pages/Conversations'
+import LiveCalls from './pages/LiveCalls'
 import Agents from './pages/Agents'
 import AgentEditor from './pages/AgentEditor'
 import AgentTest from './pages/AgentTest'
@@ -137,6 +139,7 @@ export default function App() {
     })),
     ...[
       { label: 'Início', path: '/dashboard', icon: Home },
+      { label: 'Ao vivo', path: '/live', icon: Radio },
       { label: 'Conversas', path: '/conversations', icon: MessageSquare },
       { label: 'Base de conhecimento', path: '/knowledge', icon: FolderOpen },
       { label: 'Ferramentas', path: '/mcps', icon: Wrench },
@@ -174,6 +177,7 @@ export default function App() {
   ]
 
   const monitorItems = [
+    { label: 'Ao vivo', path: '/live', icon: Radio },
     { label: 'Conversas', path: '/conversations', icon: MessageSquare },
     { label: 'Analytics', path: '/analytics', icon: BarChart2 },
   ]
@@ -196,6 +200,7 @@ export default function App() {
     if (location.pathname.startsWith('/knowledge')) return 'Base de conhecimento'
     if (location.pathname.startsWith('/mcps')) return 'Ferramentas'
     if (location.pathname.startsWith('/skills')) return 'Procedimentos'
+    if (location.pathname.startsWith('/live')) return 'Ao vivo'
     if (location.pathname.startsWith('/conversations')) return 'Conversas'
     if (location.pathname.startsWith('/analytics')) return 'Analytics'
     if (location.pathname.startsWith('/phone-numbers')) return 'Telefonia'
@@ -519,7 +524,13 @@ export default function App() {
         <main className="flex-1 p-6 sm:p-8 overflow-y-auto bg-white">
           <AnimatePresence mode="wait">
             <motion.div
-              key={location.pathname.startsWith('/conversations') ? '/conversations' : location.pathname}
+              key={
+                location.pathname.startsWith('/conversations')
+                  ? '/conversations'
+                  : location.pathname.startsWith('/live')
+                    ? '/live'
+                    : location.pathname
+              }
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
@@ -529,6 +540,8 @@ export default function App() {
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/conversations" element={<Conversations />} />
                 <Route path="/conversations/:id" element={<Conversations />} />
+                <Route path="/live" element={<LiveCalls />} />
+                <Route path="/live/:id" element={<LiveCalls />} />
                 <Route path="/agents" element={<Agents />} />
                 <Route path="/agents/:id" element={<AgentEditor />} />
                 <Route path="/agents/:id/test" element={<AgentTest />} />

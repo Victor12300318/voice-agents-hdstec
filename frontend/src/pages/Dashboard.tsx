@@ -609,7 +609,11 @@ export default function Dashboard() {
     >
       {/* 1. Pílula Superior: "• Conversas ativas: X" */}
       <div>
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-zinc-200/90 bg-white text-xs font-medium text-zinc-800 shadow-2xs">
+        <Link
+          to="/live"
+          title="Ver chamadas ao vivo"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-zinc-200/90 bg-white text-xs font-medium text-zinc-800 shadow-2xs hover:border-zinc-300 hover:bg-zinc-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+        >
           <span
             className={`w-2 h-2 rounded-full ${
               activeCount > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-950'
@@ -618,7 +622,7 @@ export default function Dashboard() {
           <span>
             Conversas ativas: <strong className="font-semibold">{activeCount}</strong>
           </span>
-        </div>
+        </Link>
       </div>
 
       {/* 2. Subtítulo do Espaço de Trabalho + Saudação */}

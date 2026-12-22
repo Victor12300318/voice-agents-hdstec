@@ -152,6 +152,7 @@ func (s *Server) Handler() http.Handler {
 	// Dashboard e Histórico de Conversas
 	mux.Handle("GET /api/dashboard", protected(s.getDashboard))
 	mux.Handle("GET /api/conversations", protected(s.listConversations))
+	mux.Handle("GET /api/conversations/live", protected(s.listLiveCalls))
 	mux.Handle("GET /api/conversations/{id}", protected(s.getConversation))
 	mux.Handle("GET /api/conversations/{id}/audio", protected(s.getConversationAudio))
 	mux.Handle("POST /api/conversations/{id}/analysis/run", protected(s.rerunConversationAnalysis))
@@ -183,7 +184,8 @@ func (s *Server) Handler() http.Handler {
 
 	// WebSocket de voz do navegador
 	if s.Runtime != nil {
-		mux.HandleFunc("GET /ws/conversations/{agent_id}", s.Runtime.ServeWS)
+		mux.HandleFunc("GET /ws/conversations/{agent_id}", s.requireSameOrigin(s.Runtime.ServeWS))
+		mux.HandleFunc("GET /ws/conversations/{id}/monitor", s.monitorCall)
 	}
 
 	return s.logRequests(s.mux)

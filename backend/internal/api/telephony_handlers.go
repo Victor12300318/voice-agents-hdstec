@@ -158,6 +158,7 @@ func (s *Server) handleJambonzAudioWS(w http.ResponseWriter, r *http.Request) {
 		ToNumber:   did,
 		CallSid:    callSid,
 		Transport:  tr,
+		Channel:    "jambonz",
 	}
 
 	s.Log.Info("jambonz_session_starting", "call_sid", callSid, "from", from, "to", did, "agent", ag.Name)
@@ -366,6 +367,7 @@ func (s *Server) handleTwilioAudioWS(w http.ResponseWriter, r *http.Request) {
 		ToNumber:   did,
 		CallSid:    callSid,
 		Transport:  tr,
+		Channel:    "twilio",
 	}
 
 	s.Log.Info("twilio_session_starting", "call_sid", callSid, "stream_sid", streamSid, "from", from, "to", did, "agent", ag.Name)

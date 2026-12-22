@@ -102,6 +102,8 @@ type SessionOptions struct {
 	ToNumber   string
 	CallSid    string
 	Transport  CallTransport
+	// Channel: web | twilio | sip | jambonz. Só informa o monitoramento ao vivo.
+	Channel string
 }
 
 var ErrTransferNotSupported = errors.New("transfer not supported by transport")

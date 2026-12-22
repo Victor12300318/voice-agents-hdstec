@@ -768,3 +768,39 @@ export type DashboardMetrics = {
   total_cost_brl: number
   recent_conversations: Conversation[]
 }
+
+// --- Chamadas ao vivo (monitoramento) ---
+
+export interface LiveCall {
+  conversation_id: string
+  agent_id: string
+  agent_name: string
+  is_test: boolean
+  direction: string
+  from_number: string
+  to_number: string
+  channel: 'web' | 'twilio' | 'sip' | 'jambonz'
+  provider: string
+  model: string
+  started_at: string
+  status: 'starting' | 'active'
+  last_event_at: string
+  monitors: number
+  last_speaker: 'caller' | 'agent' | ''
+  last_text: string
+}
+
+export interface LiveEvent {
+  seq: number
+  type: string
+  payload: any
+  created_at: string
+}
+
+export type MonitorMessage =
+  | { type: 'snapshot'; call: LiveCall; events: LiveEvent[]; truncated: boolean }
+  | { type: 'event'; event: LiveEvent }
+  | { type: 'ended'; status: string; reason: string }
+
+/** Chamadas em andamento agora (resposta de GET /api/conversations/live). */
+export const fetchLiveCalls = () => api<{ calls: LiveCall[] | null }>('/api/conversations/live').then((r) => r.calls || [])

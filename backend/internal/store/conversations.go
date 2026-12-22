@@ -171,3 +171,18 @@ func (s *Store) ListConversations(ctx context.Context, orgID string, includeTest
 	}
 	return out, rows.Err()
 }
+
+// CloseOrphanConversations encerra as Conversations que ficaram em starting/active porque o servidor
+// reiniciou no meio da chamada. Chamar uma vez na subida, antes de aceitar chamadas: ninguém mais as
+// fecharia e elas apareceriam como em andamento para sempre. Devolve quantas linhas mudaram.
+func (s *Store) CloseOrphanConversations(ctx context.Context) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE conversations
+		SET status = 'failed', ended_reason = 'server_restart', ended_at = now(),
+		    duration_ms = GREATEST(0, (extract(epoch FROM (now() - started_at)) * 1000)::bigint)
+		WHERE status IN ('starting', 'active')`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}

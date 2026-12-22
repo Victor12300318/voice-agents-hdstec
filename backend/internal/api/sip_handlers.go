@@ -90,7 +90,7 @@ func (s *Server) Accept(ctx context.Context, n sipserver.Number, from, callID st
 			s.Runtime.RunSessionWithOptions(runCtx, runtime.SessionOptions{
 				OrgID: n.OrgID, AgentID: ag.ID, VersionID: versionID,
 				Caller: from, Direction: "inbound", FromNumber: from, ToNumber: phone.E164,
-				CallSid: callID, Transport: tr,
+				CallSid: callID, Transport: tr, Channel: "sip",
 			}, cfg, prov)
 		},
 	}, 0, ""

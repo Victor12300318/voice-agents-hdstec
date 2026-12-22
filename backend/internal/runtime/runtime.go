@@ -47,6 +47,8 @@ type Runtime struct {
 	prefetchMu   sync.Mutex
 	prefetchByID map[string]*initiationPrefetchEntry
 	prewarmByID  map[string]*prewarmCallEntry
+	liveOnce     sync.Once
+	live         *LiveHub
 }
 
 // PrewarmCall prepara antecipadamente o Initiation Webhook, prompt, procedures, MCP tools e
@@ -390,8 +392,10 @@ func (rt *Runtime) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Aceita conexão WebSocket
+	// A origem é conferida antes, na rota (api.requireSameOrigin): aqui o Host pode já ter passado
+	// por proxies, então a conferência padrão da biblioteca recusaria o próprio painel.
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true, // proxy pelo nginx na mesma porta
+		InsecureSkipVerify: true,
 	})
 	if err != nil {
 		rt.Log.Error("ws_accept_error", "error", err)

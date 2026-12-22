@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Download, Globe, Phone, Search } from 'lucide-react'
-import { api, type Conversation } from '../api'
+import { api, fetchLiveCalls, type Conversation } from '../api'
 import ConversationDetailView from './ConversationDetail'
 import { toPrefixedId, toUuid } from '../lib/ids'
 
@@ -93,6 +93,8 @@ export function ConversationHistory({
   const [resultFilter, setResultFilter] = useState('')
   const [channelFilter, setChannelFilter] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
+  // Conversas em andamento agora (vem junto da recarga da lista; se falhar, a lista segue sem o marcador).
+  const [liveIds, setLiveIds] = useState<Set<string>>(() => new Set())
   const [now, setNow] = useState(() => Date.now())
   // Período: filtrado no servidor, para valer sobre o histórico inteiro e não só o que já carregou.
   const [period, setPeriod] = useState<'' | 'today' | '7' | '30' | '90' | 'custom'>('')
@@ -132,8 +134,13 @@ export function ConversationHistory({
     let cancelled = false
     setOlder([])
     exhausted.current = false
-    const load = () =>
-      api<Conversation[]>(baseQuery)
+    const load = () => {
+      fetchLiveCalls()
+        .then((calls) => {
+          if (!cancelled) setLiveIds(new Set(calls.map((l) => l.conversation_id)))
+        })
+        .catch(() => {})
+      return api<Conversation[]>(baseQuery)
         .then((list) => {
           if (cancelled) return
           setConversations(list)
@@ -144,6 +151,7 @@ export function ConversationHistory({
         .catch((e) => {
           if (!cancelled) setErrorMsg(e.message)
         })
+    }
     load()
     // A análise pós-chamada chega alguns segundos depois do fim da conversa: recarrega em segundo plano.
     const timer = setInterval(() => {
@@ -517,6 +525,18 @@ export function ConversationHistory({
                       <span className={`truncate ${title ? 'text-zinc-950' : 'text-zinc-500'}`}>
                         {title || 'Conversa sem título'}
                       </span>
+                      {liveIds.has(c.id) && (
+                        <Link
+                          to={`/live/${c.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          title="Acompanhar esta chamada ao vivo"
+                          className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md bg-emerald-50 text-[11px] font-medium text-emerald-700 flex-shrink-0 hover:bg-emerald-100 transition-colors duration-75 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/30"
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+                          Ao vivo
+                        </Link>
+                      )}
                       {c.is_test && (
                         <span className="px-1.5 py-0.5 rounded-md bg-zinc-100 group-hover:bg-zinc-200/70 text-[11px] font-medium text-zinc-600 flex-shrink-0 transition-colors duration-75">
                           Teste

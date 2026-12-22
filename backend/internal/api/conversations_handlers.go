@@ -44,7 +44,7 @@ func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
 	// 2. Métricas de conversas da organização
 	_ = s.Store.Pool.QueryRow(ctx, `
 		SELECT count(*),
-		       count(*) FILTER (WHERE status IN ('active', 'starting') AND started_at > now() - interval '2 hours'),
+		       0, -- chamadas em andamento vêm do hub ao vivo, abaixo
 		       count(*) FILTER (WHERE status = 'failed'),
 		       coalesce(round(avg(duration_ms))::bigint, 0),
 		       coalesce(sum(cost_usd), 0),
@@ -52,6 +52,10 @@ func (s *Server) getDashboard(w http.ResponseWriter, r *http.Request) {
 		FROM conversations
 		WHERE organization_id = $1`, orgID).
 		Scan(&metrics.TotalConversations, &metrics.ActiveConversations, &metrics.FailedConversations, &metrics.AvgDurationMS, &metrics.TotalCostUSD, &metrics.TotalCostBRL)
+	// Em andamento = o que o runtime tem ao vivo agora (o SQL contava linhas órfãs de reinícios).
+	if s.Runtime != nil {
+		metrics.ActiveConversations = s.Runtime.Live().Count(orgID)
+	}
 
 	// 3. Média de Response Latency (sem chamadas de tool para não misturar lentidão externa)
 	_ = s.Store.Pool.QueryRow(ctx, `

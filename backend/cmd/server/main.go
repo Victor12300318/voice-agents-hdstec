@@ -103,6 +103,13 @@ func serve(cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
 
+	// Chamadas que ficaram em starting/active por causa de um reinício não vão mais terminar sozinhas.
+	if n, err := st.CloseOrphanConversations(ctx); err != nil {
+		log.Warn("close_orphan_conversations_failed", "error", err)
+	} else {
+		log.Info("orphan_conversations_closed", "count", n)
+	}
+
 	var provList []voice.Provider
 	gem, err := gemini.New(ctx, cfg.GeminiAPIKey)
 	if err != nil {

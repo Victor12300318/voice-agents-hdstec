@@ -46,6 +46,7 @@ func (rt *Runtime) runSession(
 		FromNumber: caller,
 		ToNumber:   "",
 		Transport:  NewWebSocketTransport(ws),
+		Channel:    "web",
 	}
 	rt.RunSessionWithOptions(ctx, opts, cfg, prov)
 }
@@ -570,6 +571,19 @@ func (rt *Runtime) RunSessionWithOptions(
 		return
 	}
 
+	// Monitoramento ao vivo: a chamada fica visível no hub até sair da função, por qualquer caminho.
+	liveHub := rt.Live()
+	liveChannel := opts.Channel
+	if liveChannel == "" {
+		liveChannel = "web"
+	}
+	liveHub.Register(orgID, LiveCall{
+		ConversationID: conv.ID, AgentID: agentID, IsTest: isTest, Direction: direction,
+		FromNumber: opts.FromNumber, ToNumber: opts.ToNumber, Channel: liveChannel,
+		Provider: cfg.Provider, Model: cfg.Model, StartedAt: conv.StartedAt, Status: "starting",
+	})
+	defer liveHub.End(conv.ID, "failed", "")
+
 	// Fila assíncrona ordenada para gravar eventos no banco sem nunca bloquear os frames de áudio em tempo real
 	eventQueue := make(chan deferredConvEvent, 512)
 	eventWorkerDone := make(chan struct{})
@@ -588,6 +602,7 @@ func (rt *Runtime) RunSessionWithOptions(
 			eventQueueMu.Unlock()
 			return
 		}
+		liveHub.Publish(conv.ID, evType, payload)
 		select {
 		case eventQueue <- deferredConvEvent{Type: evType, Payload: payload}:
 			eventQueueMu.Unlock()
@@ -597,6 +612,11 @@ func (rt *Runtime) RunSessionWithOptions(
 				_ = rt.Store.RecordEvent(context.Background(), orgID, conv.ID, evType, payload)
 			}()
 		}
+	}
+	// recordEventSync grava direto no banco (sem a fila) e publica no monitoramento ao vivo.
+	recordEventSync := func(evCtx context.Context, evType string, payload any) {
+		liveHub.Publish(conv.ID, evType, payload)
+		_ = rt.Store.RecordEvent(evCtx, orgID, conv.ID, evType, payload)
 	}
 	flushEvents := func() {
 		eventQueueMu.Lock()
@@ -618,11 +638,12 @@ func (rt *Runtime) RunSessionWithOptions(
 		calcRes := billing.Calculate(cfg.Provider, cfg.Model, finalUsage, dur)
 
 		_ = rt.Store.EndConversation(context.Background(), orgID, conv.ID, status, reason, dur, calcRes.TotalCostUSD, calcRes.TotalCostBRL, calcRes)
-		_ = rt.Store.RecordEvent(context.Background(), orgID, conv.ID, "ended", map[string]any{
+		recordEventSync(context.Background(), "ended", map[string]any{
 			"status": status, "reason": reason, "duration_ms": dur,
 			"cost_usd": calcRes.TotalCostUSD, "cost_brl": calcRes.TotalCostBRL,
 			"tokens_usage": calcRes,
 		})
+		liveHub.End(conv.ID, status, reason)
 		rt.Log.Info("conversation_ended", "conversation_id", conv.ID, "status", status, "reason", reason, "duration_ms", dur, "cost_usd", calcRes.TotalCostUSD, "cost_brl", calcRes.TotalCostBRL)
 		return calcRes
 	}
@@ -747,6 +768,7 @@ func (rt *Runtime) RunSessionWithOptions(
 		rawVars, _ := json.Marshal(varsSnapshot)
 		_, _ = rt.Store.Pool.Exec(bgCtx, `UPDATE conversations SET variables = $3 WHERE organization_id = $1 AND id = $2`, orgID, conv.ID, rawVars)
 		_ = rt.Store.MarkConversationActive(bgCtx, orgID, conv.ID)
+		liveHub.SetStatus(conv.ID, "active")
 	}()
 
 	// Envia mensagem ready para o navegador
@@ -1303,7 +1325,7 @@ func (rt *Runtime) RunSessionWithOptions(
 								if leaving {
 									action = "leave_message"
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
+								recordEventSync(sessionCtx, "guardian_alert", map[string]any{
 									"kind":         "voicemail",
 									"action":       action,
 									"is_voicemail": 0.99,
@@ -1596,7 +1618,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									"reason":          "Cliente em silêncio prolongado após fala do agente — perguntando se ainda está na linha",
 									"model":           gCfg.Model,
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, silenceEvent, alertPayload)
+								recordEventSync(sessionCtx, silenceEvent, alertPayload)
 								_ = getProvSess().SendText("SISTEMA: O cliente está em silêncio na linha. Pergunte de forma curta e natural: 'Alô, você ainda está me ouvindo?' e aguarde a resposta.")
 							} else {
 								alertPayload := map[string]any{
@@ -1606,7 +1628,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									"reason":          "Cliente permaneceu mudo após tentativa de confirmação — encerrando chamada",
 									"model":           gCfg.Model,
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, silenceEvent, alertPayload)
+								recordEventSync(sessionCtx, silenceEvent, alertPayload)
 								pendingHangupAfterTurn = true
 								pendingHangupReason = "caller_silent"
 								_ = getProvSess().SendText("SISTEMA: O cliente continua em silêncio na linha. Diga apenas uma despedida curta ('Como não estou conseguindo te ouvir, vou encerrar nossa ligação. Até logo!') e encerre em silêncio.")
@@ -1665,7 +1687,7 @@ func (rt *Runtime) RunSessionWithOptions(
 								if leaving {
 									action = "leave_message"
 								}
-								_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
+								recordEventSync(sessionCtx, "guardian_alert", map[string]any{
 									"kind":         "voicemail",
 									"action":       action,
 									"is_voicemail": res.IsVoicemail,
@@ -1688,7 +1710,7 @@ func (rt *Runtime) RunSessionWithOptions(
 								guardianMu.Unlock()
 
 								if hWarn == 0 && res.HallucinationSeverity < 1.92 {
-									_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
+									recordEventSync(sessionCtx, "guardian_alert", map[string]any{
 										"kind":                   "hallucination",
 										"action":                 "correct_realtime",
 										"agent_hallucinating":    res.AgentHallucinating,
@@ -1698,7 +1720,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									})
 								} else {
 									callEnding.Store(true)
-									_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
+									recordEventSync(sessionCtx, "guardian_alert", map[string]any{
 										"kind":                   "hallucination",
 										"action":                 "hangup",
 										"agent_hallucinating":    res.AgentHallucinating,
@@ -1718,7 +1740,7 @@ func (rt *Runtime) RunSessionWithOptions(
 								guardianMu.Unlock()
 
 								if mWarn == 0 {
-									_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
+									recordEventSync(sessionCtx, "guardian_alert", map[string]any{
 										"kind":            "talking_to_self",
 										"action":          "ask_confirmation",
 										"talking_to_self": res.TalkingToSelf,
@@ -1727,7 +1749,7 @@ func (rt *Runtime) RunSessionWithOptions(
 									})
 									_ = getProvSess().SendText("SISTEMA [GUARDIÃO JEV]: O cliente parece estar mudo enquanto você continua falando sozinho. Pare de avançar no roteiro e pergunte apenas: 'Alô, você ainda está me ouvindo?' e aguarde a resposta.")
 								} else {
-									_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "guardian_alert", map[string]any{
+									recordEventSync(sessionCtx, "guardian_alert", map[string]any{
 										"kind":            "talking_to_self",
 										"action":          "hangup",
 										"talking_to_self": res.TalkingToSelf,
@@ -1842,7 +1864,7 @@ func (rt *Runtime) RunSessionWithOptions(
 							ExecutionTimeMS: 0,
 						})
 						_ = sendJSON(serverMessage{Type: "tool_result", Text: fc.Name})
-						_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "tool_result", map[string]any{
+						recordEventSync(sessionCtx, "tool_result", map[string]any{
 							"name": fc.Name, "status": "success",
 						})
 
@@ -2115,7 +2137,7 @@ func (rt *Runtime) RunSessionWithOptions(
 							ExecutionTimeMS: selectedRule.DelayMS,
 						})
 						_ = sendJSON(serverMessage{Type: "tool_result", Text: fmt.Sprintf("transfer_to_agent -> %s", targetAgent.Name)})
-						_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "transfer_to_agent", map[string]any{
+						recordEventSync(sessionCtx, "transfer_to_agent", map[string]any{
 							"from_agent_id":   agentID,
 							"from_agent_name": cfg.Name,
 							"to_agent_id":     targetAgent.ID,
@@ -2464,7 +2486,7 @@ func (rt *Runtime) RunSessionWithOptions(
 						if execRes.ErrorMessage != "" {
 							evPayload["error"] = execRes.ErrorMessage
 						}
-						_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "tool_result", evPayload)
+						recordEventSync(sessionCtx, "tool_result", evPayload)
 					} else if targetTool, ok := registeredTools[fc.Name]; ok {
 						// Se a ferramenta chamada pertence a um procedure que ainda não foi marcado como ativado, ativa-o automaticamente
 						for _, p := range activeProcedures {
@@ -2578,7 +2600,7 @@ func (rt *Runtime) RunSessionWithOptions(
 						if execRes.ErrorMessage != "" {
 							evPayload["error"] = execRes.ErrorMessage
 						}
-						_ = rt.Store.RecordEvent(sessionCtx, orgID, conv.ID, "tool_result", evPayload)
+						recordEventSync(sessionCtx, "tool_result", evPayload)
 					} else {
 						// Ferramenta não permitida
 						rejected := map[string]any{"success": false, "error": "ferramenta não autorizada neste momento"}
