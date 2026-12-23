@@ -1,7 +1,7 @@
 # Monitoramento de ligações em tempo real
 
 *   **Author:** victor.felix (plano montado com Claude)
-*   **Status:** Fase 1 (acompanhar) implementada; fases 2 a 4 pendentes
+*   **Status:** Fases 1 (acompanhar) e 2 (agir) implementadas; fases 3 e 4 pendentes
 *   **Date:** 2026-12-22
 
 --------------------------------------------------------------------------------
@@ -76,7 +76,7 @@ Em `RunSessionWithOptions`, um único ponto de emissão passa a gravar **e** pub
 |---|---|---|
 | `GET /api/conversations/live` | Lista as chamadas em andamento do workspace, com `capabilities` de cada uma (quais comandos estão disponíveis e os destinos de transferência). | Qualquer membro; token de leitura. |
 | `GET /ws/conversations/{id}/monitor` | Transmissão ao vivo. Mensagens: `snapshot` (metadados + eventos desde o início), `event` (`seq`, `type`, `payload`, `created_at`), `ended` (status e motivo). | Qualquer membro; cookie ou `Authorization: Bearer`. |
-| `POST /api/conversations/{id}/commands` | `{"command_type": "...", "parameters": {...}}` com os nomes da referência: `end_call`, `transfer_to_number`, `contextual_update`. Responde 202, 409 (chamada não está ao vivo) ou 422 (comando indisponível nesta chamada). | Ver decisão 1; token de leitura é recusado pelo middleware que já existe. |
+| `POST /api/conversations/{id}/commands` | `{"command_type": "...", "parameters": {...}}` com os nomes da referência: `end_call`, `transfer_to_number`, `contextual_update`. Responde 202 (aceito; na transferência traz `destination`), 400 (corpo inválido, comando desconhecido, `rule_index` ausente ou inválido), 403, 409 (chamada não está ao vivo), 422 (comando indisponível: chamada iniciando, sem destino, índice fora da faixa, transferência já pendente, `contextual_update` ainda não existe), 502 (operadora/PBX recusou ou não respondeu; a chamada continua) ou 504 (a chamada não pegou o comando em 5 s; ele é cancelado e não roda depois). | Ver decisão 1: cookie só de administrador; token com escopo de escrita passa (só administradores criam tokens), token de leitura é recusado pelo middleware que já existe. |
 
 *   Os eventos saem no formato nativo já gravado no banco, o mesmo que a linha do tempo do painel entende. Um formato compatível com o da ElevenLabs (`user_transcript`, `agent_response`) pode ser acrescentado depois, se houver integração externa que precise.
 *   Comandos por REST, e não pelo WebSocket, porque assim o middleware atual aplica as regras de token, o MCP ganha o recurso sem trabalho extra e dá para testar em produção sem navegador.
@@ -91,7 +91,9 @@ Em `RunSessionWithOptions`, um único ponto de emissão passa a gravar **e** pub
 | `transfer_to_number` | Transfere para um destino das regras de transferência do agente (`parameters.rule_index`), usando `executeTransfer`. | Twilio e SIP direto, e só se o agente tiver regras. Navegador e Jambonz ficam sem o botão. |
 | `contextual_update` | Entrega um texto ao `Agent` como informação de fundo, sem interromper nem forçar resposta. | Somente nos modelos em que o teste de viabilidade (fase 3) comprovar esse comportamento. |
 
-Cada comando aceito gera um evento `monitor_command` (comando, parâmetros, usuário ou token) na linha do tempo. `capabilities` é calculado por chamada, e o painel só mostra o que está disponível.
+`end_call` roda direto no gancho da sessão (não espera a goroutine que lê o provider, que pode estar presa numa tool). `transfer_to_number` vai por um canal lido por essa goroutine, valida o índice com rigor, chama `executeTransfer` e, se o transporte falhar, a chamada continua e a API responde 502; não há aviso ao cliente antes. Só Twilio (com credenciais) e SIP direto oferecem destinos.
+
+Cada comando gera um evento `monitor_command` (comando, `status` aceito ou falho, ator pelo nome, nunca e-mail ou token, e `parameters`/`error` quando couber) gravado no banco antes do `ended` e publicado no monitor. `capabilities` é calculado por chamada, e o painel só mostra o que está disponível.
 
 ### 4. Painel
 

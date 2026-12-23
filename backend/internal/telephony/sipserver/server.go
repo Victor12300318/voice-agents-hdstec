@@ -820,7 +820,11 @@ func (t *callTransport) OnTransferRequest(ctx context.Context, treq runtime.Tran
 	return nil
 }
 
+// CanTransfer: no SIP direto a transferência é um REFER ao PBX que entregou a chamada.
+func (t *callTransport) CanTransfer() bool { return true }
+
 var (
 	_ runtime.CallTransport         = (*callTransport)(nil)
 	_ runtime.RichTransferTransport = (*callTransport)(nil)
+	_ runtime.TransferCapable       = (*callTransport)(nil)
 )

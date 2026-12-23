@@ -788,6 +788,31 @@ export interface LiveCall {
   monitors: number
   last_speaker: 'caller' | 'agent' | ''
   last_text: string
+  /** Ausente em servidor antigo: vale como "nada disponível". */
+  capabilities?: LiveCapabilities
+}
+
+/** Destino de transferência já configurado no agente (regra `rule_index`). */
+export interface LiveTransferTarget {
+  rule_index: number
+  label: string
+  destination: string
+}
+
+export interface LiveCapabilities {
+  end_call: boolean
+  transfer_targets: LiveTransferTarget[]
+}
+
+export type LiveCommand = { command_type: 'end_call' } | { command_type: 'transfer_to_number'; parameters: { rule_index: number } }
+
+/** Carga do evento `monitor_command` (comando de um operador sobre a chamada). */
+export interface MonitorCommandPayload {
+  command: 'end_call' | 'transfer_to_number'
+  status: 'accepted' | 'failed'
+  actor?: { type: 'user' | 'token'; name: string }
+  parameters?: { rule_index?: number; destination?: string; label?: string }
+  error?: string
 }
 
 export interface LiveEvent {
@@ -804,3 +829,10 @@ export type MonitorMessage =
 
 /** Chamadas em andamento agora (resposta de GET /api/conversations/live). */
 export const fetchLiveCalls = () => api<{ calls: LiveCall[] | null }>('/api/conversations/live').then((r) => r.calls || [])
+
+/** Comando de operador sobre uma chamada em andamento (só administradores). Erros chegam como ApiError com a mensagem do servidor. */
+export const sendLiveCommand = (conversationId: string, body: LiveCommand) =>
+  api<{ status: 'accepted'; command_type: string; destination?: string }>(
+    `/api/conversations/${conversationId}/commands`,
+    { method: 'POST', body: JSON.stringify(body) },
+  )

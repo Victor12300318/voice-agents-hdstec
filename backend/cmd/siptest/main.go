@@ -113,6 +113,16 @@ func main() {
 		default:
 		}
 	})
+	// REFER: o servidor pede transferência da chamada (como faz com um PBX de verdade). Responde
+	// 202 Accepted, que é o "PBX aceitou"; o resto da transferência (discar o destino) não é simulado.
+	srv.OnRefer(func(req *sip.Request, tx sip.ServerTransaction) {
+		referTo := ""
+		if h := req.GetHeader("Refer-To"); h != nil {
+			referTo = h.Value()
+		}
+		step(true, "REFER recebido: Refer-To %s", referTo)
+		_ = tx.Respond(sip.NewResponseFromRequest(req, 202, "Accepted", nil))
+	})
 	go srv.ListenAndServe(ctx, tp, fmt.Sprintf("0.0.0.0:%d", sipPort))
 	time.Sleep(300 * time.Millisecond)
 

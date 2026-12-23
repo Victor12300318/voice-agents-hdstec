@@ -386,8 +386,16 @@ func (t *TwilioTransport) OnTransferRequest(ctx context.Context, treq runtime.Tr
 	)
 
 	twiml := BuildTwilioTransferTwiML(treq)
-	// A chamada continua viva no destino: o Close() não pode mais encerrá-la.
-	t.transferred.Store(true)
+	// A chamada continua viva no destino: o Close() não pode mais encerrá-la. A marca vale já
+	// durante o pedido; se a transferência falhar (erro de rede ou resposta que não é 2xx), volta
+	// ao valor anterior, senão o Close() deixaria de desligar uma chamada que continua aqui.
+	wasTransferred := t.transferred.Swap(true)
+	ok := false
+	defer func() {
+		if !ok {
+			t.transferred.Store(wasTransferred)
+		}
+	}()
 	form := url.Values{}
 	form.Set("Twiml", twiml)
 
@@ -404,12 +412,20 @@ func (t *TwilioTransport) OnTransferRequest(ctx context.Context, treq runtime.Tr
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		t.transferred.Store(false)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		return fmt.Errorf("twilio transfer error HTTP %d: %s", resp.StatusCode, string(b))
 	}
+	ok = true
 	return nil
+}
+
+// CanTransfer diz se a transferência pode mesmo ser feita: sem as credenciais da conta,
+// OnTransferRequest não faz nada.
+func (t *TwilioTransport) CanTransfer() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.callSid != "" && t.accountSid != "" && t.authToken != ""
 }
 
 // TwilioIncomingNumber representa um número telefônico retornado pela API REST da conta Twilio.

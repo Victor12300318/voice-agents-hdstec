@@ -1006,6 +1006,52 @@ func (rt *Runtime) RunSessionWithOptions(
 		})
 	}
 
+	// Comandos do operador (monitoramento ao vivo). end_call roda direto no gancho, em qualquer
+	// goroutine: usa só terminate, callEnding (atômico) e a gravação de eventos. A transferência
+	// mexe em estado da goroutine A (cfg, allVars, pendingTransfer) e por isso é executada por ela.
+	recordMonitorCommand := func(payload map[string]any) {
+		evCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		recordEventSync(evCtx, "monitor_command", payload)
+	}
+	liveCtl := NewLiveControl(func(actor LiveActor) error {
+		if callEnding.Load() || sessionCtx.Err() != nil {
+			return commandUnavailable("a chamada já está sendo encerrada")
+		}
+		recordMonitorCommand(monitorCommandPayload(CommandEndCall, actor, "accepted", nil, ""))
+		terminate("completed", "operator_ended")
+		return nil
+	})
+	runOperatorTransfer := func(tc *LiveTransferCall) bool {
+		if !tc.Claim() {
+			return false // a API desistiu do comando (prazo de 5 s): ele nunca roda
+		}
+		if callEnding.Load() || sessionCtx.Err() != nil || pendingTransfer != nil {
+			tc.Reply(LiveCommandResult{}, commandUnavailable("a chamada já está sendo encerrada ou transferida"))
+			return false
+		}
+		req, err := planOperatorTransfer(cfg, allVars, tr, tc.RuleIndex)
+		if err != nil {
+			tc.Reply(LiveCommandResult{}, err)
+			return false
+		}
+		xctx, cancel := context.WithTimeout(sessionCtx, operatorTransferTimeout)
+		err = executeTransfer(xctx, tr, req)
+		cancel()
+		if err != nil {
+			rt.Log.Warn("operator_transfer_failed", "conversation_id", conv.ID, "error", err)
+			msg := truncateRunes(err.Error(), 300)
+			recordMonitorCommand(monitorCommandPayload(CommandTransferToNumber, tc.Actor, "failed", &req, msg))
+			tc.Reply(LiveCommandResult{}, &CommandError{Kind: ErrCommandFailed, Msg: "a transferência falhou: " + msg})
+			return false
+		}
+		recordMonitorCommand(monitorCommandPayload(CommandTransferToNumber, tc.Actor, "accepted", &req, ""))
+		callEnding.Store(true)
+		terminate("completed", "transferred")
+		tc.Reply(LiveCommandResult{Destination: req.Destination, Label: req.Condition}, nil)
+		return true
+	}
+
 	// recordSystemTool registra a execução de uma System Tool local (tool_executions + timeline).
 	recordSystemTool := func(fc voice.ToolCall, res map[string]any, status string, extra map[string]any) {
 		procMu.Lock()
@@ -1241,6 +1287,12 @@ func (rt *Runtime) RunSessionWithOptions(
 			select {
 			case <-sessionCtx.Done():
 				return
+			case tc := <-liveCtl.Transfers():
+				// Transferência pedida pelo operador: roda aqui porque mexe no estado desta goroutine.
+				if runOperatorTransfer(tc) {
+					return
+				}
+				continue
 			case ev, ok := <-curSess.Events():
 				if !ok {
 					if getProvSess() != curSess {
@@ -2345,6 +2397,8 @@ func (rt *Runtime) RunSessionWithOptions(
 
 						agentID = targetAgent.ID
 						cfg = targetCfg
+						// O operador passa a ver os destinos de transferência do novo Agent.
+						liveHub.SetCapabilities(conv.ID, liveCapabilitiesFor(cfg, allVars, tr))
 						procsMap = newProcsMap
 						activeProcedures = newActiveProcedures
 						entryProcedures = newEntryProcedures
@@ -2631,6 +2685,9 @@ func (rt *Runtime) RunSessionWithOptions(
 			}
 		}
 	}()
+
+	// A sessão já aceita comandos do operador (a goroutine A está lendo o canal de transferências).
+	liveHub.AttachControl(conv.ID, liveCtl, liveCapabilitiesFor(cfg, allVars, tr))
 
 	// 5. Inicia First Message SOMENTE após a Goroutine A e o canal de áudio do Caller já estarem ativos
 	if firstMessage != "" {

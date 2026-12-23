@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -12,6 +14,7 @@ import (
 	"voiceagent/internal/auth"
 	"voiceagent/internal/ids"
 	"voiceagent/internal/runtime"
+	"voiceagent/internal/store"
 )
 
 const (
@@ -144,6 +147,95 @@ func (s *Server) monitorCall(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// commandActor diz quem mandou o comando, para a linha do tempo da chamada. Nunca devolve e-mail
+// nem valor de token: esses eventos podem sair da plataforma (webhook pós-chamada, Langfuse).
+func commandActor(a apiAuth) runtime.LiveActor {
+	if a.viaToken {
+		name := strings.TrimSpace(strings.TrimPrefix(a.sess.Email, "token:"))
+		if name == "" || strings.Contains(name, "@") {
+			name = "token de API"
+		}
+		return runtime.LiveActor{Type: "token", Name: name}
+	}
+	name := strings.TrimSpace(a.sess.Name)
+	if name == "" || strings.Contains(name, "@") {
+		name = "administrador"
+	}
+	return runtime.LiveActor{Type: "user", Name: name}
+}
+
+// sendLiveCommand é o POST /api/conversations/{id}/commands: age numa chamada em andamento
+// (encerrar ou transferir para um número configurado). Cookie: só administrador. Token: só com
+// escopo de escrita (somente leitura já foi barrado pelo middleware).
+func (s *Server) sendLiveCommand(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.authenticate(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "não autenticado")
+		return
+	}
+	if !a.viaToken && a.sess.Role != store.RoleAdmin {
+		writeError(w, http.StatusForbidden, "só administradores do workspace podem enviar comandos a uma chamada")
+		return
+	}
+	var req struct {
+		CommandType string                     `json:"command_type"`
+		Parameters  map[string]json.RawMessage `json:"parameters"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "corpo inválido: envie JSON com command_type")
+		return
+	}
+	cmd := runtime.LiveCommand{Type: req.CommandType, Actor: commandActor(a)}
+	switch req.CommandType {
+	case runtime.CommandEndCall:
+	case runtime.CommandTransferToNumber:
+		n, err := strconv.ParseInt(strings.TrimSpace(string(req.Parameters["rule_index"])), 10, 32)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "parameters.rule_index deve ser um número inteiro maior ou igual a zero")
+			return
+		}
+		cmd.RuleIndex = int(n)
+	case runtime.CommandContextualUpdate:
+		writeError(w, http.StatusUnprocessableEntity, "o comando contextual_update ainda não está disponível")
+		return
+	default:
+		writeError(w, http.StatusBadRequest, "command_type desconhecido; use end_call ou transfer_to_number")
+		return
+	}
+	if s.Runtime == nil {
+		writeError(w, http.StatusConflict, "esta chamada não está em andamento")
+		return
+	}
+	convID := r.PathValue("id")
+	res, err := s.Runtime.Live().Command(r.Context(), a.sess.OrganizationID, convID, cmd)
+	if err != nil {
+		var ce *runtime.CommandError
+		msg := err.Error()
+		if errors.As(err, &ce) {
+			msg = ce.Msg
+		}
+		switch {
+		case errors.Is(err, runtime.ErrLiveNotFound):
+			writeError(w, http.StatusConflict, "esta chamada não está em andamento")
+		case errors.Is(err, runtime.ErrLiveNotReady), errors.Is(err, runtime.ErrCommandUnavailable):
+			writeError(w, http.StatusUnprocessableEntity, msg)
+		case errors.Is(err, runtime.ErrCommandTimeout):
+			writeError(w, http.StatusGatewayTimeout, msg)
+		case errors.Is(err, runtime.ErrCommandFailed):
+			writeError(w, http.StatusBadGateway, msg)
+		default:
+			s.internalError(w, r, err)
+		}
+		return
+	}
+	s.Log.Info("live_command", "conversation_id", convID, "command", cmd.Type, "actor_type", cmd.Actor.Type)
+	out := map[string]any{"status": "accepted", "command_type": cmd.Type}
+	if cmd.Type == runtime.CommandTransferToNumber {
+		out["destination"] = res.Destination
+	}
+	writeJSON(w, http.StatusAccepted, out)
 }
 
 func nonNilEvents(evs []runtime.LiveEvent) []runtime.LiveEvent {

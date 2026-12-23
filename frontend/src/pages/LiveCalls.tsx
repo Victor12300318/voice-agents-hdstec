@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { ArrowDown, Eye, Globe, Phone, X } from 'lucide-react'
-import { fetchLiveCalls, type LiveCall } from '../api'
+import { fetchLiveCalls, sendLiveCommand, type LiveCall, type LiveCapabilities, type LiveTransferTarget } from '../api'
 import Button from '../components/Button'
+import Modal from '../components/Modal'
 import TranscriptList from '../components/TranscriptList'
 import { ENDED_REASONS, buildTimeline } from '../lib/conversationTimeline'
 import { toPrefixedId } from '../lib/ids'
@@ -65,11 +66,13 @@ function LiveMarker() {
 }
 
 // Página "Ao vivo": a lista das chamadas em andamento e, em /live/:id, o acompanhamento de uma delas.
-export default function LiveCalls() {
+export default function LiveCalls({ isAdmin }: { isAdmin: boolean }) {
   const id = toPrefixedId('conv', useParams<{ id: string }>().id)
   const navigate = useNavigate()
   const reduceMotion = useReducedMotion()
   const sheetRef = useRef<HTMLDivElement | null>(null)
+  // Um diálogo de comando aberto por cima do painel: o Esc fecha só o diálogo, não o painel.
+  const dialogOpen = useRef(false)
 
   const [calls, setCalls] = useState<LiveCall[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -118,7 +121,7 @@ export default function LiveCalls() {
   useEffect(() => {
     if (!id) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') navigate('/live')
+      if (e.key === 'Escape' && !dialogOpen.current) navigate('/live')
     }
     document.addEventListener('keydown', onKey)
     const prevOverflow = document.body.style.overflow
@@ -294,7 +297,13 @@ export default function LiveCalls() {
                     : { type: 'tween', duration: 0.32, ease: [0.32, 0.72, 0, 1] }
                 }
               >
-                <LiveCallView id={id} listed={sorted.find((c) => c.conversation_id === id)} onClose={close} />
+                <LiveCallView
+                  id={id}
+                  listed={sorted.find((c) => c.conversation_id === id)}
+                  onClose={close}
+                  isAdmin={isAdmin}
+                  dialogOpen={dialogOpen}
+                />
               </motion.div>
             </>
           )}
@@ -308,7 +317,27 @@ export default function LiveCalls() {
 // Quão perto do fim (em px) ainda conta como "está acompanhando o fim".
 const BOTTOM_SLACK = 80
 
-function LiveCallView({ id, listed, onClose }: { id: string; listed?: LiveCall; onClose: () => void }) {
+const NO_CAPABILITIES: LiveCapabilities = { end_call: false, transfer_targets: [] }
+
+// Confirmação em andamento: escolher o destino da transferência ou confirmar o comando.
+type CommandDialog =
+  | { step: 'pick' }
+  | { step: 'end' }
+  | { step: 'transfer'; target: LiveTransferTarget }
+
+function LiveCallView({
+  id,
+  listed,
+  onClose,
+  isAdmin,
+  dialogOpen,
+}: {
+  id: string
+  listed?: LiveCall
+  onClose: () => void
+  isAdmin: boolean
+  dialogOpen: React.MutableRefObject<boolean>
+}) {
   const navigate = useNavigate()
   const reduceMotion = useReducedMotion()
   const monitor = useLiveMonitor(id)
@@ -323,6 +352,59 @@ function LiveCallView({ id, listed, onClose }: { id: string; listed?: LiveCall; 
     () => (call ? buildTimeline(events.map((e) => ({ ...e, id: e.seq })), call.started_at, agentName) : []),
     [events, call?.started_at, agentName],
   )
+
+  // Comandos do operador (só administradores, só com a chamada no ar). As capacidades podem mudar durante a chamada
+  // (ex.: passa para outro agente); a lista de chamadas, que a página já atualiza a cada poucos segundos com a aba
+  // visível, é a fonte mais recente — o snapshot do monitor vale até ela chegar.
+  const caps = (listed?.capabilities ?? monitor.call?.capabilities) || NO_CAPABILITIES
+  const targets = caps.transfer_targets || []
+  const canAct = isAdmin && !over && (caps.end_call || targets.length > 0)
+  const [dialog, setDialog] = useState<CommandDialog | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    dialogOpen.current = dialog !== null
+    return () => {
+      dialogOpen.current = false
+    }
+  }, [dialog, dialogOpen])
+
+  // A chamada acabou (ou deixou de aceitar o comando) com o diálogo aberto: fecha.
+  useEffect(() => {
+    if (!canAct) setDialog(null)
+  }, [canAct])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 8000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  const openTransfer = () => {
+    setNotice(null)
+    setDialog(targets.length === 1 ? { step: 'transfer', target: targets[0] } : { step: 'pick' })
+  }
+
+  const runCommand = async () => {
+    if (!dialog || dialog.step === 'pick' || busy) return
+    setBusy(true)
+    try {
+      if (dialog.step === 'end') {
+        await sendLiveCommand(id, { command_type: 'end_call' })
+        setNotice({ ok: true, text: 'Chamada encerrada pelo operador.' })
+      } else {
+        await sendLiveCommand(id, { command_type: 'transfer_to_number', parameters: { rule_index: dialog.target.rule_index } })
+        setNotice({ ok: true, text: `Transferência para ${dialog.target.destination} iniciada.` })
+      }
+    } catch (e) {
+      // 502: a chamada continua; 409: o estado de encerrada chega sozinho pelo monitor.
+      setNotice({ ok: false, text: (e as Error).message || 'Não foi possível enviar o comando.' })
+    } finally {
+      setBusy(false)
+      setDialog(null)
+    }
+  }
 
   // Rolagem: acompanha o fim só enquanto a pessoa está no fim.
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -421,7 +503,40 @@ function LiveCallView({ id, listed, onClose }: { id: string; listed?: LiveCall; 
           </span>
         </div>
         {state === 'ended' && openFull}
+        {canAct && (
+          <div className="flex items-center gap-2">
+            {targets.length > 0 && (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={openTransfer}>
+                Transferir
+              </Button>
+            )}
+            {caps.end_call && (
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => {
+                  setNotice(null)
+                  setDialog({ step: 'end' })
+                }}
+              >
+                Encerrar chamada
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+
+      {notice && (
+        <p
+          role={notice.ok ? 'status' : 'alert'}
+          className={`px-3 sm:px-4 py-1.5 border-b border-zinc-200/80 text-xs flex-shrink-0 break-words ${
+            notice.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'
+          }`}
+        >
+          {notice.text}
+        </p>
+      )}
 
       {truncated && (
         <p className="px-3 sm:px-4 py-1.5 bg-zinc-50 border-b border-zinc-200/80 text-xs text-zinc-500 flex-shrink-0">
@@ -462,6 +577,52 @@ function LiveCallView({ id, listed, onClose }: { id: string; listed?: LiveCall; 
           )}
         </div>
       )}
+
+      <Modal open={dialog !== null} onClose={() => !busy && setDialog(null)}>
+        {dialog?.step === 'pick' ? (
+          <div className="p-6 space-y-4">
+            <h3 className="font-semibold text-zinc-900">Transferir para onde?</h3>
+            <ul className="space-y-2">
+              {targets.map((t) => (
+                <li key={t.rule_index}>
+                  <button
+                    type="button"
+                    onClick={() => setDialog({ step: 'transfer', target: t })}
+                    className="w-full text-left px-3 py-2 rounded-lg border border-zinc-200 hover:bg-zinc-50 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20"
+                  >
+                    {t.label && <span className="block text-sm text-zinc-900 break-words">{t.label}</span>}
+                    <span className={`block break-all ${t.label ? 'text-xs text-zinc-500' : 'text-sm text-zinc-900'}`}>
+                      {t.destination}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex justify-end">
+              <Button variant="secondary" onClick={() => setDialog(null)}>
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        ) : dialog ? (
+          <div className="p-6 space-y-4">
+            <h3 className="font-semibold text-zinc-900 break-words">
+              {dialog.step === 'end' ? 'Encerrar esta chamada agora?' : `Transferir esta chamada para ${dialog.target.destination}?`}
+            </h3>
+            <p className="text-sm text-zinc-600">
+              {dialog.step === 'end' ? 'O cliente será desconectado.' : 'O agente sai da chamada.'}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" disabled={busy} onClick={() => setDialog(null)}>
+                Cancelar
+              </Button>
+              <Button variant={dialog.step === 'end' ? 'danger' : 'primary'} disabled={busy} onClick={runCommand}>
+                {dialog.step === 'end' ? 'Encerrar chamada' : 'Transferir'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   )
 }

@@ -540,8 +540,8 @@ export default function App() {
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/conversations" element={<Conversations />} />
                 <Route path="/conversations/:id" element={<Conversations />} />
-                <Route path="/live" element={<LiveCalls />} />
-                <Route path="/live/:id" element={<LiveCalls />} />
+                <Route path="/live" element={<LiveCalls isAdmin={isAdmin} />} />
+                <Route path="/live/:id" element={<LiveCalls isAdmin={isAdmin} />} />
                 <Route path="/agents" element={<Agents />} />
                 <Route path="/agents/:id" element={<AgentEditor />} />
                 <Route path="/agents/:id/test" element={<AgentTest />} />

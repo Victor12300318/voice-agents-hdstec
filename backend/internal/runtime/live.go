@@ -44,6 +44,8 @@ type LiveCall struct {
 	Monitors       int       `json:"monitors"`
 	LastSpeaker    string    `json:"last_speaker"`
 	LastText       string    `json:"last_text"`
+	// Capabilities diz o que o operador pode fazer agora na chamada (sempre presente no JSON).
+	Capabilities LiveCapabilities `json:"capabilities"`
 }
 
 // LiveEvent é um evento da chamada, com a numeração própria dela (seq começa em 1).
@@ -118,6 +120,10 @@ type liveCall struct {
 	nextSeq   int64
 	truncated bool
 	subs      map[*LiveSubscription]struct{}
+	// ctl é registrado pela sessão quando ela já aceita comandos do operador; caps é o que a
+	// configuração ativa permite (alvos de transferência).
+	ctl  *LiveControl
+	caps LiveCapabilities
 	// Estado da montagem do último trecho falado (mesma regra do painel).
 	lastTrailingSpace bool
 }
@@ -150,6 +156,7 @@ func (h *LiveHub) Register(orgID string, meta LiveCall) {
 	}
 	meta.LastEventAt = meta.StartedAt
 	meta.Monitors = 0
+	meta.Capabilities = LiveCapabilities{}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.calls[meta.ConversationID] = &liveCall{
@@ -220,6 +227,9 @@ func (h *LiveHub) End(convID, status, reason string) {
 		s.closeLocked(LiveOutcome{Status: status, Reason: reason})
 	}
 	lc.subs = nil
+	if lc.ctl != nil {
+		close(lc.ctl.done) // quem espera por um comando recebe a resposta de chamada encerrada
+	}
 }
 
 // Subscribe devolve o snapshot e a inscrição de forma atômica: a fila só traz eventos com seq maior
@@ -280,6 +290,12 @@ func (h *LiveHub) Count(orgID string) int {
 func (lc *liveCall) snapshotMeta() LiveCall {
 	m := lc.meta
 	m.Monitors = len(lc.subs)
+	m.Capabilities = LiveCapabilities{TransferTargets: []LiveTransferTarget{}}
+	// Os comandos só valem depois que a sessão os aceita e a chamada está ativa.
+	if lc.ctl != nil && lc.meta.Status == "active" {
+		m.Capabilities.EndCall = true
+		m.Capabilities.TransferTargets = append(m.Capabilities.TransferTargets, lc.caps.TransferTargets...)
+	}
 	return m
 }
 

@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Check, Copy, ShieldAlert, Sparkles, User, Wrench, Zap } from 'lucide-react'
+import { ArrowRightLeft, Check, Copy, PhoneOff, ShieldAlert, Sparkles, User, Wrench, Zap } from 'lucide-react'
 import type { TimelineItem } from '../lib/conversationTimeline'
 
 // Marcações de entonação como "[super fast]" ou "[calm]" viram etiquetas, em vez de texto corrido.
@@ -26,6 +26,7 @@ function badgeIcon(t: string) {
   if (t === 'procedure') return <Sparkles className="w-3.5 h-3.5" />
   if (t === 'transfer') return <ArrowRightLeft className="w-3.5 h-3.5" />
   if (t === 'tool') return <Wrench className="w-3.5 h-3.5" />
+  if (t === 'operator') return <PhoneOff className="w-3.5 h-3.5" />
   if (t === 'guardian') return <ShieldAlert className="w-3.5 h-3.5" />
   return <Zap className="w-3.5 h-3.5" />
 }

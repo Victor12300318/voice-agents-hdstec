@@ -18,7 +18,7 @@ export type TimelineItem =
   | {
       kind: 'badge'
       id: string
-      badgeType: 'procedure' | 'tool' | 'transfer' | 'interruption' | 'guardian'
+      badgeType: 'procedure' | 'tool' | 'transfer' | 'interruption' | 'guardian' | 'operator'
       timeStr: string
       relTimeStr: string
       label: string
@@ -99,6 +99,7 @@ export const ENDED_REASONS: Record<string, string> = {
   internal_error: 'Erro interno',
   guardian_hallucination_stop: 'Encerrada pelo Guardião',
   server_restart: 'Interrompida por reinício do servidor',
+  operator_ended: 'Encerrada pelo operador',
 }
 
 export function buildTimeline(
@@ -217,6 +218,32 @@ export function buildTimeline(
         timeStr,
         relTimeStr,
         label: `Conversa transferida para ${p.to_agent_name || 'outro agente'}`,
+      })
+      continue
+    }
+
+    // Comando de um operador (encerrar ou transferir) sobre a chamada ao vivo.
+    if (ev.type === 'monitor_command') {
+      forceNewBubble = true
+      const who = p.actor?.type === 'token' ? `por token de API ${p.actor?.name || ''}` : `pelo operador ${p.actor?.name || ''}`
+      const dest = p.parameters?.destination ? String(p.parameters.destination) : ''
+      const target = dest ? `${dest}${p.parameters?.label ? ` (${p.parameters.label})` : ''}` : 'outro número'
+      const isEnd = p.command === 'end_call'
+      let label: string
+      if (p.status === 'failed') {
+        label = `${isEnd ? 'Encerramento' : 'Transferência'} ${who} não concluíd${isEnd ? 'o' : 'a'}${p.error ? `: ${p.error}` : ''}`
+      } else if (isEnd) {
+        label = `Chamada encerrada ${who}`
+      } else {
+        label = `Transferida ${who} para ${target}`
+      }
+      items.push({
+        kind: 'badge',
+        id: String(ev.id),
+        badgeType: p.status === 'failed' ? 'guardian' : isEnd ? 'operator' : 'transfer',
+        timeStr,
+        relTimeStr,
+        label: label.replace(/\s+/g, ' ').trim(),
       })
       continue
     }

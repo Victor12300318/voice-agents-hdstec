@@ -16,7 +16,7 @@ type Conversation struct {
 	Provider       string          `json:"provider"`
 	Model          string          `json:"model"`
 	Status         string          `json:"status"`       // starting | active | completed | failed
-	EndedReason    string          `json:"ended_reason"` // caller_hangup | agent_ended | provider_error | initiation_failed | max_duration | internal_error
+	EndedReason    string          `json:"ended_reason"` // caller_hangup | agent_ended | provider_error | initiation_failed | max_duration | transferred | operator_ended | server_restart | internal_error
 	StartedAt      time.Time       `json:"started_at"`
 	EndedAt        *time.Time      `json:"ended_at"`
 	DurationMs     *int64          `json:"duration_ms"`

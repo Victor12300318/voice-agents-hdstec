@@ -40,6 +40,9 @@ type liveEnv struct {
 	cookieA      string
 	cookieB      string
 	tokenA       string
+	tokenRW      string
+	st           *store.Store
+	sessions     *auth.Sessions
 	convA, convB string
 }
 
@@ -61,7 +64,7 @@ func newLiveEnv(t *testing.T) *liveEnv {
 	sessions := &auth.Sessions{Redis: rdb}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	e := &liveEnv{}
+	e := &liveEnv{st: st, sessions: sessions}
 	hash, _ := auth.HashPassword("senha12345")
 	mk := func(name string) (store.Organization, string) {
 		org, u, err := st.CreateOrgWithAdmin(ctx, name, "live-"+randSuffix()+"@test.local", hash)
@@ -77,6 +80,7 @@ func newLiveEnv(t *testing.T) *liveEnv {
 	e.orgA, e.cookieA = mk("Org Live A")
 	e.orgB, e.cookieB = mk("Org Live B")
 	e.tokenA = store.APITokenPrefix + "live" + randSuffix()
+	e.tokenRW = store.APITokenPrefix + "livew" + randSuffix()
 	var err2 error
 	e.agentA, err2 = st.CreateAgent(ctx, e.orgA.ID, "Agente Ao Vivo", "d", "fake", "m1", "v1")
 	if err2 != nil {
@@ -89,6 +93,9 @@ func newLiveEnv(t *testing.T) *liveEnv {
 	srv.TokenLookup = func(_ context.Context, v string) (store.APIToken, error) {
 		if v == e.tokenA {
 			return store.APIToken{OrganizationID: e.orgA.ID, Name: "ro", Scope: store.APITokenScopeRead}, nil
+		}
+		if v == e.tokenRW {
+			return store.APIToken{OrganizationID: e.orgA.ID, Name: "automacao", Scope: store.APITokenScopeReadWrite}, nil
 		}
 		return store.APIToken{}, store.ErrNotFound
 	}

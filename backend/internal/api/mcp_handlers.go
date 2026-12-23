@@ -88,7 +88,8 @@ var apiCatalog = []apiRoute{
 	{"DELETE", "/api/knowledge-bases/{id}/documents/{doc_id}", "Apaga documento."},
 
 	{"GET", "/api/conversations", "Lista conversas (chamadas). Query: agent_id, limit, offset, from e to (RFC3339, pelo início da conversa), include_test. Traz config_snapshot inteiro: use fields, ex. id,started_at,duration_ms,provider,model,status,ended_reason."},
-	{"GET", "/api/conversations/live", "Chamadas ao vivo agora (calls[]): agente, canal, status, último trecho falado e quantos monitores acompanham. Só leitura."},
+	{"GET", "/api/conversations/live", "Chamadas ao vivo agora (calls[]): agente, canal, status, último trecho falado e quantos monitores acompanham, e capabilities (end_call e transfer_targets[] com rule_index, label e destination: o que dá para fazer na chamada agora). Só leitura."},
+	{"POST", "/api/conversations/{id}/commands", "AGE EM UMA CHAMADA REAL EM ANDAMENTO. Body: {\"command_type\":\"end_call\"} encerra a chamada na hora; {\"command_type\":\"transfer_to_number\",\"parameters\":{\"rule_index\":0}} transfere a chamada para o destino da regra de transferência configurada (veja capabilities.transfer_targets em /api/conversations/live). Exige token de leitura e escrita. 202 aceito; 409 chamada não está em andamento; 422 comando indisponível; 502 a operadora/PBX recusou (a chamada continua); 504 a chamada não respondeu (comando cancelado)."},
 	{"GET", "/api/conversations/{id}", "Conversa completa: conversation, agent, events[] (type, payload, created_at) e tool_executions[]. Grande: use fields e filter, ex. filter {path:events, field:type, in:[usage,tool_call,procedure_loaded]}."},
 	{"POST", "/api/conversations/{id}/analysis/run", "Refaz a análise pós-chamada."},
 	{"PUT", "/api/conversations/{id}/review", "Salva a revisão humana da conversa."},
