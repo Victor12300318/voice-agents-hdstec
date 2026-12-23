@@ -49,6 +49,28 @@ type PostCallTurn struct {
 	TimeInCallSecs float64 `json:"time_in_call_secs"`
 }
 
+// ToolTurn é uma fala com as ferramentas acionadas nela (API compatível). O embutido é achatado no
+// JSON, então o formato é o do webhook mais tool_calls e tool_results.
+type ToolTurn struct {
+	PostCallTurn
+	ToolCalls   []PostCallToolCall   `json:"tool_calls"`
+	ToolResults []PostCallToolResult `json:"tool_results"`
+}
+
+// PostCallToolCall e PostCallToolResult seguem o formato de tool_calls/tool_results da ElevenLabs.
+type PostCallToolCall struct {
+	RequestID    string `json:"request_id"`
+	ToolName     string `json:"tool_name"`
+	ParamsAsJSON string `json:"params_as_json"`
+}
+
+type PostCallToolResult struct {
+	RequestID   string `json:"request_id"`
+	ToolName    string `json:"tool_name"`
+	ResultValue string `json:"result_value"`
+	IsError     bool   `json:"is_error"`
+}
+
 type EvaluationResult struct {
 	CriteriaID string `json:"criteria_id"`
 	Result     string `json:"result"` // success | failure | unknown
@@ -78,23 +100,74 @@ func postCallEnabled(pc *store.PostCallConfig) bool {
 
 // buildPostCallTranscript consolida os fragmentos de transcrição (deltas de streaming) em falas.
 func buildPostCallTranscript(events []store.ConversationEvent, startedAt time.Time) []PostCallTurn {
-	var turns []PostCallTurn
+	tt := assembleTranscript(events, startedAt, false)
+	if tt == nil {
+		return nil
+	}
+	turns := make([]PostCallTurn, len(tt))
+	for i := range tt {
+		turns[i] = tt[i].PostCallTurn
+	}
+	return turns
+}
+
+// BuildTranscriptWithTools é a mesma transcrição do webhook pós-chamada, com as ferramentas
+// acionadas penduradas na fala do Agent (tool_calls e tool_results). Serve à API compatível.
+func BuildTranscriptWithTools(events []store.ConversationEvent, startedAt time.Time) []ToolTurn {
+	turns := assembleTranscript(events, startedAt, true)
+	if turns == nil {
+		return []ToolTurn{}
+	}
+	for i := range turns {
+		if turns[i].ToolCalls == nil {
+			turns[i].ToolCalls = []PostCallToolCall{}
+		}
+		if turns[i].ToolResults == nil {
+			turns[i].ToolResults = []PostCallToolResult{}
+		}
+	}
+	return turns
+}
+
+// assembleTranscript é o montador único das falas. Com withTools, tool_call e tool_result viram
+// itens da última fala do Agent (ou de uma fala sem texto, quando não há uma logo antes). O
+// resultado não traz o ID da chamada (o evento tool_result não o guarda): casa pelo nome, na
+// ordem em que as chamadas aconteceram.
+func assembleTranscript(events []store.ConversationEvent, startedAt time.Time, withTools bool) []ToolTurn {
+	var turns []ToolTurn
 	var cur strings.Builder
 	curRole := ""
 	var curAt time.Time
+	secsAt := func(t time.Time) float64 {
+		secs := t.Sub(startedAt).Seconds()
+		if secs < 0 {
+			secs = 0
+		}
+		return float64(int(secs*10)) / 10
+	}
 	flush := func() {
 		if curRole != "" {
 			if msg := strings.TrimSpace(cur.String()); msg != "" {
-				secs := curAt.Sub(startedAt).Seconds()
-				if secs < 0 {
-					secs = 0
-				}
-				turns = append(turns, PostCallTurn{Role: curRole, Message: msg, TimeInCallSecs: float64(int(secs*10)) / 10})
+				turns = append(turns, ToolTurn{PostCallTurn: PostCallTurn{Role: curRole, Message: msg, TimeInCallSecs: secsAt(curAt)}})
 			}
 		}
 		cur.Reset()
 		curRole = ""
 	}
+	// agentTurn devolve o índice da fala do Agent que recebe as ferramentas.
+	agentTurn := func(at time.Time) int {
+		if n := len(turns); n > 0 && turns[n-1].Role == "agent" {
+			return n - 1
+		}
+		turns = append(turns, ToolTurn{PostCallTurn: PostCallTurn{Role: "agent", TimeInCallSecs: secsAt(at)}})
+		return len(turns) - 1
+	}
+	type openCall struct {
+		turn int
+		id   string
+	}
+	open := map[string][]openCall{} // chamadas sem resultado, por nome da ferramenta
+	callN := 0
 	for _, ev := range events {
 		role := ""
 		switch ev.Type {
@@ -102,7 +175,52 @@ func buildPostCallTranscript(events []store.ConversationEvent, startedAt time.Ti
 			role = "user"
 		case "agent_transcript":
 			role = "agent"
-		case "tool_call", "tool_result", "procedure_activated", "interruption", "language_changed":
+		case "tool_call", "tool_result":
+			flush()
+			if !withTools {
+				continue
+			}
+			var p struct {
+				ID     string         `json:"id"`
+				Name   string         `json:"name"`
+				Args   map[string]any `json:"args"`
+				Status string         `json:"status"`
+				Error  string         `json:"error"`
+			}
+			_ = json.Unmarshal(ev.Payload, &p)
+			if ev.Type == "tool_call" {
+				callN++
+				id := p.ID
+				if id == "" {
+					id = fmt.Sprintf("call_%d", callN)
+				}
+				idx := agentTurn(ev.CreatedAt)
+				args := "{}"
+				if b, err := json.Marshal(p.Args); err == nil && p.Args != nil {
+					args = string(b)
+				}
+				turns[idx].ToolCalls = append(turns[idx].ToolCalls, PostCallToolCall{RequestID: id, ToolName: p.Name, ParamsAsJSON: args})
+				open[p.Name] = append(open[p.Name], openCall{turn: idx, id: id})
+				continue
+			}
+			idx, id := -1, ""
+			if q := open[p.Name]; len(q) > 0 {
+				idx, id = q[0].turn, q[0].id
+				open[p.Name] = q[1:]
+			} else {
+				callN++
+				idx, id = agentTurn(ev.CreatedAt), fmt.Sprintf("call_%d", callN)
+			}
+			value := p.Error
+			if value == "" {
+				value = p.Status
+			}
+			turns[idx].ToolResults = append(turns[idx].ToolResults, PostCallToolResult{
+				RequestID: id, ToolName: p.Name, ResultValue: value,
+				IsError: p.Error != "" || (p.Status != "" && p.Status != "success"),
+			})
+			continue
+		case "procedure_activated", "interruption", "language_changed":
 			flush()
 			continue
 		default:

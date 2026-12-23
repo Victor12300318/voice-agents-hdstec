@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +45,8 @@ type liveEnv struct {
 	st           *store.Store
 	sessions     *auth.Sessions
 	convA, convB string
+	// revoked faz o tokenRW deixar de existir (teste de revogação com o socket aberto).
+	revoked atomic.Bool
 }
 
 func newLiveEnv(t *testing.T) *liveEnv {
@@ -94,7 +97,7 @@ func newLiveEnv(t *testing.T) *liveEnv {
 		if v == e.tokenA {
 			return store.APIToken{OrganizationID: e.orgA.ID, Name: "ro", Scope: store.APITokenScopeRead}, nil
 		}
-		if v == e.tokenRW {
+		if v == e.tokenRW && !e.revoked.Load() {
 			return store.APIToken{OrganizationID: e.orgA.ID, Name: "automacao", Scope: store.APITokenScopeReadWrite}, nil
 		}
 		return store.APIToken{}, store.ErrNotFound

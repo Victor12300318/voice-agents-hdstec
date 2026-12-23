@@ -189,6 +189,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /ws/conversations/{id}/monitor", s.monitorCall)
 	}
 
+	// API compatível com a da ElevenLabs (/v1/…), só com token de API; ver elcompat_auth.go
+	s.registerELCompat(mux)
+
 	return s.logRequests(s.mux)
 }
 
