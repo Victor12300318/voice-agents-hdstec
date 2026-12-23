@@ -52,6 +52,7 @@ func main() {
 	register := flag.Bool("register", false, "registrar antes de ligar, como um softphone (exige -user e -pass)")
 	say := flag.String("say", "", "arquivos G.711 crus (8 kHz, no codec da chamada), separados por vírgula, falados um por vez depois que o agente termina de falar")
 	sayPause := flag.Int("say-pause", 1500, "silêncio do agente, em ms, antes de falar o próximo arquivo de -say")
+	referMode := flag.String("refer", "accept", "resposta a um pedido de transferência (REFER): accept (202), reject (603) ou ignore (sem resposta)")
 	flag.Parse()
 	if *number == "" {
 		fmt.Println("informe -number")
@@ -120,8 +121,16 @@ func main() {
 		if h := req.GetHeader("Refer-To"); h != nil {
 			referTo = h.Value()
 		}
-		step(true, "REFER recebido: Refer-To %s", referTo)
-		_ = tx.Respond(sip.NewResponseFromRequest(req, 202, "Accepted", nil))
+		switch *referMode {
+		case "reject":
+			step(true, "REFER recebido e recusado (603): Refer-To %s", referTo)
+			_ = tx.Respond(sip.NewResponseFromRequest(req, 603, "Decline", nil))
+		case "ignore":
+			step(true, "REFER recebido e deixado sem resposta: Refer-To %s", referTo)
+		default:
+			step(true, "REFER recebido: Refer-To %s", referTo)
+			_ = tx.Respond(sip.NewResponseFromRequest(req, 202, "Accepted", nil))
+		}
 	})
 	go srv.ListenAndServe(ctx, tp, fmt.Sprintf("0.0.0.0:%d", sipPort))
 	time.Sleep(300 * time.Millisecond)
